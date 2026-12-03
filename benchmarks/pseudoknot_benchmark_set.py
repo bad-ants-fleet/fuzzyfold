@@ -13,7 +13,11 @@ circular, four strands with a circular third) must evaluate.
 
 Needs the fuzzyfold Python package (crates/ff_python).
 
-    python benchmarks/pseudoknot_benchmark_set.py
+    python benchmarks/pseudoknot_benchmark_set.py [length...]
+
+Without lengths, for every nested set in the data directory. The sets
+depend only on the nested ones, so writing an existing set again gives the
+same file.
 """
 
 import sys
@@ -23,7 +27,6 @@ from pathlib import Path
 import fuzzyfold as ff
 
 DATA = Path(__file__).resolve().parent.parent / "crates" / "ff_energy" / "benches" / "data"
-LENGTHS = [50, 100, 250, 500, 750, 1000, 2500]
 BRACKETS = ["()", "[]", "{}", "<>"] + [c + c.lower() for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]
 MASK = (1 << 64) - 1
 
@@ -104,9 +107,16 @@ def in_class(density, cls):
     return density == cls if cls < 4 else density >= 4
 
 
+def nested_lengths():
+    """The lengths of the nested sets in the data directory."""
+    return sorted(int(p.stem.removeprefix("benchmark_random_structures_len"))
+                  for p in DATA.glob("benchmark_random_structures_len*.vrna"))
+
+
 def main():
     model = ff.Fuzzyfold()
-    for length in LENGTHS:
+    lengths = [int(a) for a in sys.argv[1:]] or nested_lengths()
+    for length in lengths:
         lines = (DATA / f"benchmark_random_structures_len{length}.vrna").read_text().splitlines()
         out = []
         found = [0, 0, 0]

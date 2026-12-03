@@ -10,3 +10,4 @@
 *.drf
 __pycache__/
 /crates/ff_python/python/fuzzyfold/*.so
+runtimes/
