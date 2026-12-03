@@ -77,6 +77,27 @@ All notable changes to this crate will be documented in this file.
   positions, so the rate tree starts in a different order: seeded
   trajectories differ (digests recorded again; the sums of kinetics_workload
   are now -5287032 and -365128059).
+- Rates by group (breaking for MoveSet implementations): a MoveSet
+  partitions its moves into groups (MoveSet::move_groups, MoveSet::move_group),
+  and apply_move and apply_extension return the changed groups instead of
+  lists of old and new moves. propose_moves is provided by the trait
+  (the moves group by group), so enumerate_neighbors visits moves, and
+  reports structures, in a different order. LoopNeighbors has one group per kind of move
+  and loop (adds, deletes, three-way, four-way shifts, edit); the delete
+  of a pair belongs to the loop outside of it. The SSA keeps the rates of
+  each group and a tree over the group totals (RateTree, by group index:
+  no hash map), draws a group, then the move within it, and computes
+  again only the changed groups. With the moves of propose_moves sorted,
+  both versions give identical workload sums (no-shifts -5317173, shifts
+  -364380625, and 250 nt without shifts -366205177), and apply_move costs
+  the same; the bookkeeping of rates (tree, hash map, SSA) takes 2x to 6x
+  fewer instructions. In the default order: kinetics_workload shifts 5.74
+  to 5.20 G instructions (60000 steps each), steps 2.45 to 2.00 G, no-shifts
+  89.7 to 89.7 M (mostly building move sets). Seeded trajectories differ (digests
+  recorded again; the sums of kinetics_workload are now -5238854 and
+  -365790272).
+- kinetics_workload steps: 250 nt without shift moves, 3000 steps each
+  (no-shifts mostly measures building move sets). Sum -367439974.
 - K0 (0 degrees Celsius in Kelvin) is called ZERO_CELSIUS, not to be
   confused with the rate constant k0.
 - Timecourse::plot_svg returns a Result instead of panicking.

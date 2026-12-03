@@ -4,7 +4,6 @@ use ff_energy::EnergyError;
 use ff_energy::NucleotideVec;
 
 use crate::Move;
-use crate::Neighbors;
 
 /// Why a move set cannot be built for a structure.
 #[derive(Debug)]
@@ -29,6 +28,12 @@ impl std::error::Error for MoveSetError {}
 
 /// The moves of a structure, and their changes as moves are applied: what a
 /// stochastic simulation needs from a move set.
+///
+/// The moves are partitioned into groups (in `LoopNeighbors`, the moves of
+/// one kind in one loop), with indices from 0; groups can be empty. A move
+/// changes a few groups, so a simulation keeps the rates by group and
+/// computes again only those of the changed groups. A move set finds the
+/// parts of the structure a move changes from the move itself.
 pub trait MoveSet {
     /// The current structure.
     fn current_structure(&self) -> DotBracketVec;
@@ -38,14 +43,21 @@ pub trait MoveSet {
     /// The sequence, with the edits made so far (see `MoveTypes::a_to_i`).
     fn current_sequence(&self) -> &NucleotideVec;
 
-    /// A function to list all possible moves.
-    fn propose_moves(&self) -> impl Iterator<Item = (Move, i32)> + '_;
+    /// All groups, in the order of their indices.
+    fn move_groups(&self) -> impl Iterator<Item = &[(Move, i32)]> + '_;
 
-    /// Apply a move, and return the changes to the proposed moves as
-    /// (old, new): `old` are moves that no longer exist, `new` are moves
-    /// that are new or may have a new energy (unchanged ones included).
-    /// A move in `new` that is also proposed already replaces that one.
-    fn apply_move(&mut self, mv: &Move) -> (Neighbors, Neighbors);
+    /// The moves of a group, with their energy changes. Every move is in
+    /// exactly one group.
+    fn move_group(&self, g: usize) -> &[(Move, i32)];
+
+    /// All moves, with their energy changes, group by group.
+    fn propose_moves(&self) -> impl Iterator<Item = (Move, i32)> + '_ {
+        self.move_groups().flatten().copied()
+    }
+
+    /// Apply a move, and return the groups whose moves changed (they may
+    /// be listed more than once). Groups that are not listed are unchanged.
+    fn apply_move(&mut self, mv: &Move) -> Vec<usize>;
 }
 
 /// A move set on a strand that grows at its 3' end, one base at a time, as
@@ -58,6 +70,6 @@ pub trait Elongation: MoveSet {
     fn current_structure_length(&self) -> usize;
 
     /// Extend the structure by one unpaired base at its 3' end, with the
-    /// changes as for `MoveSet::apply_move`.
-    fn apply_extension(&mut self) -> (Neighbors, Neighbors);
+    /// changed groups as for `MoveSet::apply_move`.
+    fn apply_extension(&mut self) -> Vec<usize>;
 }

@@ -31,8 +31,11 @@ kinetics. One author reviews every line; read this before changing code.
   (`models/fuzzyfold.rs`) evaluates it with `PKParams`
   (`parameters/pk_parameterset.rs`).
 - Kinetics: `LoopTable` is built once from a `MultiPairTable`, with the
-  `NestedLoop`s of its ring decomposition; `LoopNeighbors` proposes moves
-  and updates the table; `SSA` simulates. `tests/trajectories.rs` pins
+  `NestedLoop`s of its ring decomposition; `LoopNeighbors` keeps the moves
+  of each loop in groups (one per kind of move; the delete of a pair
+  belongs to the loop outside of it) and updates the table; `SSA` keeps
+  the rates by group, with the group totals in a tree, and computes again
+  only the groups a move changed. `tests/trajectories.rs` pins
   seeded trajectories (with flux and energy checks at every step).
   Kinetics support one strand without pseudoknots, linear or circular (at
   full length), checked in `LoopTable::try_from`.
@@ -121,8 +124,9 @@ Correctness
   moves or random numbers, and say why in the CHANGELOG. To show that only
   the order changed, compare both versions with the moves of
   `propose_moves` sorted: the workload sums must be identical.
-- A change to a move set keeps the test that compares the rate tree with a
-  move set built from scratch after every move and extension.
+- A change to a move set keeps the tests that compare the rates of the
+  groups with a move set built from scratch after every move and
+  extension, and that groups not listed as changed are unchanged.
 
 Performance
 - Count instructions (callgrind, see above) before and after, on the
@@ -130,8 +134,7 @@ Performance
   message or the CHANGELOG. Keep a change for speed only if it is
   measurable and simple; drop it otherwise.
 - On hot paths, prefer vectors indexed by loop index or position over hash
-  maps, and plain iteration over collect-and-clone. The rate tree index is
-  the one hash map there.
+  maps, and plain iteration over collect-and-clone.
 
 Readability
 - Simple, explainable code; no wrappers or helpers that hide a design

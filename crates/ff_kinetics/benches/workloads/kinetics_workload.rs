@@ -1,7 +1,9 @@
 //! A fixed workload for instruction counts: seeded simulations on the
-//! benchmark structures, without shift moves (100 nt, to time 10) or with
-//! three- and four-way shifts (250 nt, 3000 steps each). Prints a sum of the
-//! energies and steps (identical results are part of every comparison).
+//! benchmark structures, without shift moves (no-shifts: 100 nt, to time
+//! 10, mostly building move sets; steps: 250 nt, 3000 steps each) or with
+//! three- and four-way shifts (shifts: 250 nt, 3000 steps each). Prints a
+//! sum of the energies and steps (identical results are part of every
+//! comparison).
 //!
 //! cargo build --release -p ff_kinetics --example kinetics_workload
 //! valgrind --tool=callgrind target/release/examples/kinetics_workload shifts
@@ -36,11 +38,12 @@ fn run(shifts: bool, len: usize, count: usize, t_max: f64, steps: i64) -> i64 {
 }
 
 fn main() {
-    let what = std::env::args().nth(1).expect("Usage: kinetics_workload <no-shifts|shifts>");
+    let what = std::env::args().nth(1).expect("Usage: kinetics_workload <no-shifts|steps|shifts>");
     let sum = match what.as_str() {
         "no-shifts" => run(false, 100, 100, 10.0, i64::MAX),
+        "steps" => run(false, 250, 20, 1e6, 3000),
         "shifts" => run(true, 250, 20, 1e6, 3000),
-        _ => panic!("Usage: kinetics_workload <no-shifts|shifts>"),
+        _ => panic!("Usage: kinetics_workload <no-shifts|steps|shifts>"),
     };
     println!("{what} {sum}");
 }

@@ -1,28 +1,34 @@
 use ff_structure::DotBracketVec;
 use rand::{Rng, RngExt};
 
+use crate::Move;
 use crate::MoveSet;
 use crate::Elongation;
-use crate::Neighbors;
 use crate::RateModel;
 use crate::rate_tree::RateTree;
 
 /// The stochastic simulation algorithm (Gillespie) on a move set: the rates
-/// of all moves of the current structure in a tree, for drawing the next
-/// move in logarithmic time.
+/// of the moves of each group of the move set, and the total rates of the
+/// groups in a tree. The next move is drawn in two steps: its group, in
+/// logarithmic time, then the move within the group.
 pub struct SSA<M: MoveSet, K: RateModel> {
     moves: M,
     ratemodel: K,
+    /// The rates of the moves of each group, in the order of the group.
+    rates: Vec<Vec<f64>>,
     rate_tree: RateTree,
 }
 
 impl<M: MoveSet, K: RateModel> From<(M, K)> for SSA<M, K> {
     fn from((moves, ratemodel): (M, K)) -> Self {
-        let rate_tree = moves.propose_moves()
-            .map(|(mv, delta)| (mv, ratemodel.rate(&mv, delta)))
-            .filter(|&(_, k)| k > 0.0)
-            .collect();
-        Self { moves, ratemodel, rate_tree }
+        let mut rates = Vec::new();
+        let mut rate_tree = RateTree::default();
+        for (g, group) in moves.move_groups().enumerate() {
+            let mut group_rates = Vec::new();
+            rate_tree.set_rate(g, rate_group(&ratemodel, group, &mut group_rates));
+            rates.push(group_rates);
+        }
+        Self { moves, ratemodel, rates, rate_tree }
     }
 }
 
@@ -51,9 +57,11 @@ impl<M: MoveSet, K: RateModel> SSA<M, K> {
     /// Panics if no move has a rate.
     pub fn apply_random_move<R: Rng + ?Sized>(&mut self, rng: &mut R) {
         let threshold = rng.random::<f64>() * self.rate_tree.total_rate();
-        let mv = self.rate_tree.select_by_threshold(threshold).expect("Must select a move!");
-        let (old, new) = self.moves.apply_move(&mv);
-        self.update_rate_tree(old, new);
+        let (g, rest) = self.rate_tree.select_by_threshold(threshold).expect("Must select a move!");
+        let k = select_in_group(&self.rates[g], rest).expect("A group with a rate has a move.");
+        let mv = self.moves.move_group(g)[k].0;
+        let changed = self.moves.apply_move(&mv);
+        self.update_groups(&changed);
     }
 
     /// Simulate for the time t_max. For each structure, the callback gets
@@ -108,53 +116,43 @@ impl<M: MoveSet, K: RateModel> SSA<M, K> {
         true
     }
 
-    /// Apply the changes of a move (see `MoveSet::apply_move`): a new move
-    /// takes the place of an existing one with the same key, else of an old
-    /// one, else it is inserted; old moves without a successor are removed.
-    /// Moves with rate 0 are not in the tree: their rate constant is 0, so
-    /// a move never changes between rate 0 and a positive rate.
-    fn update_rate_tree(&mut self, old: Neighbors, new: Neighbors) {
-        let mut del = old.iter();
-        let mut add = new.iter();
-        let mut cur_del = del.next();
-        let mut cur_add = add.next();
-        while cur_del.is_some() || cur_add.is_some() {
-            match (cur_del, cur_add) {
-                (Some((omv, _)), Some((nmv, delta))) => {
-                    let k = self.ratemodel.rate(nmv, *delta);
-                    if k == 0.0 || self.rate_tree.update_rate(nmv, k) {
-                        cur_add = add.next();
-                    } else if self.rate_tree.replace(omv, nmv, k) {
-                        // Only true if the old move exists: moves with
-                        // rate 0 are not in the tree.
-                        cur_add = add.next();
-                        cur_del = del.next();
-                    } else {
-                        cur_del = del.next();
-                    }
-                }
-                (Some((omv, _)), None) => {
-                    self.rate_tree.remove(omv);
-                    cur_del = del.next();
-                }
-                (None, Some((nmv, delta))) => {
-                    let k = self.ratemodel.rate(nmv, *delta);
-                    if k > 0. && !self.rate_tree.update_rate(nmv, k) {
-                        self.rate_tree.insert(*nmv, k);
-                    }
-                    cur_add = add.next();
-                }
-                (None, None) => unreachable!(),
+    /// Compute the rates of groups again (see `MoveSet::apply_move`).
+    fn update_groups(&mut self, groups: &[usize]) {
+        for &g in groups {
+            if g >= self.rates.len() {
+                self.rates.resize_with(g + 1, Vec::new);
             }
+            let sum = rate_group(&self.ratemodel, self.moves.move_group(g), &mut self.rates[g]);
+            self.rate_tree.set_rate(g, sum);
         }
     }
+}
+
+/// The rates of the moves of a group, and their sum.
+fn rate_group<K: RateModel>(ratemodel: &K, group: &[(Move, i32)], rates: &mut Vec<f64>) -> f64 {
+    rates.clear();
+    rates.extend(group.iter().map(|(mv, delta)| ratemodel.rate(mv, *delta)));
+    rates.iter().sum()
+}
+
+/// The index of the move at a threshold in [0, sum of the rates); the last
+/// move with a rate if rounding makes the threshold exceed the sum.
+fn select_in_group(rates: &[f64], mut threshold: f64) -> Option<usize> {
+    for (k, &rate) in rates.iter().enumerate() {
+        if threshold < rate {
+            return Some(k);
+        }
+        threshold -= rate;
+    }
+    log::warn!("SSA: threshold beyond the rates of a group (rounding)");
+    rates.iter().rposition(|&rate| rate > 0.0)
 }
 
 impl<M: Elongation, K: RateModel> SSA<M, K> {
     /// Extend the structure by one unpaired base at its 3' end.
     pub fn apply_extension(&mut self) {
-        let (old, new) = self.moves.apply_extension();
-        self.update_rate_tree(old, new);
+        let changed = self.moves.apply_extension();
+        self.update_groups(&changed);
     }
 
     /// Simulate transcription: for `times[k]` at each length, from the length
@@ -409,7 +407,7 @@ mod tests {
         sa == sb
     }
 
-    /// The moves and rates in the tree are those of a move set built from
+    /// The moves and rates of the groups are those of a move set built from
     /// scratch on the current sequence, after every move and extension,
     /// with shift moves and A-to-I edits, also co-transcriptionally and on
     /// a circle.
@@ -434,7 +432,7 @@ mod tests {
             let mut ssa = SSA::from((moves, rmodel));
             for step in 0..3000 {
                 let length = ssa.move_set().current_structure_length();
-                let stuck = ssa.rate_tree.is_empty();
+                let stuck = ssa.rate_tree.total_rate() == 0.0;
                 if length < sequence.len() && (stuck || step % 20 == 19) {
                     ssa.apply_extension();
                 } else if stuck {
@@ -450,7 +448,17 @@ mod tests {
                     .map(|(mv, delta)| (mv, rmodel.rate(&mv, delta)))
                     .filter(|&(_, k)| k > 0.0)
                     .collect();
-                let tree: FxHashMap<Move, f64> = ssa.rate_tree.iter().collect();
+                // Each move once, with the rate of its group.
+                let mut tree: FxHashMap<Move, f64> = FxHashMap::default();
+                for (g, group) in ssa.moves.move_groups().enumerate() {
+                    let rates = &ssa.rates[g];
+                    assert_eq!(ssa.rate_tree.rate(g), rates.iter().sum::<f64>());
+                    for (&(mv, _), &k) in group.iter().zip(rates) {
+                        if k > 0.0 {
+                            assert!(tree.insert(mv, k).is_none(), "{mv:?} twice");
+                        }
+                    }
+                }
                 assert_eq!(tree, expected, "{seq} step {step}: {db}");
             }
             assert_eq!(ssa.move_set().current_structure_length(), sequence.len());

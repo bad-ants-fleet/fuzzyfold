@@ -19,8 +19,11 @@
 //!   the energy, else the constant times exp(-dE / RT); for shift moves, dE
 //!   is the barrier of the move. Shift moves and edits are off unless their
 //!   rate constant is set ([`Arrhenius::with_three_way`] and others).
-//! - [`SSA`] simulates: it keeps the rates of all moves in a tree, draws
-//!   the waiting time and the next move, and applies the move.
+//! - [`SSA`] simulates: it keeps the rates of the moves by group (in
+//!   [`LoopNeighbors`], the moves of one kind in one loop) and the total
+//!   rates of the groups in a tree, draws the waiting time and the next
+//!   move, applies the move, and computes again the rates of the groups it
+//!   changed.
 //!
 //! ```
 //! use std::sync::Arc;

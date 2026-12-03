@@ -17,24 +17,49 @@ use crate::movesets::loop_table::LoopTable;
 use crate::movesets::shifts::{three_way_shifts, four_way_shifts, four_way_loops};
 use crate::MoveTypes;
 
+/// The groups of a loop, one per kind of move: group `KINDS * l + kind` of
+/// loop l.
+const KINDS: usize = 5;
+const ADD: usize = 0;
+const DEL: usize = 1;
+const THREE_WAY: usize = 2;
+const FOUR_WAY: usize = 3;
+const EDIT: usize = 4;
 
-/// The moves of a loop.
+/// The moves of a loop: the pairs it can add, the deletes of its branches
+/// (the pairs inside it), the shifts into its unpaired bases (three-way)
+/// or of two of its pairs (four-way), and its A-to-I edit.
 #[derive(Clone, Default)]
 struct LoopMoves {
     add: Neighbors,
+    del: Neighbors,
     three_way: Neighbors,
     four_way: Neighbors,
-    /// The A-to-I edit, if any.
     edit: Option<(Move, i32)>,
 }
 
+impl LoopMoves {
+    fn group(&self, kind: usize) -> &[(Move, i32)] {
+        match kind {
+            ADD => &self.add,
+            DEL => &self.del,
+            THREE_WAY => &self.three_way,
+            FOUR_WAY => &self.four_way,
+            EDIT => self.edit.as_slice(),
+            _ => unreachable!("A loop has {KINDS} groups."),
+        }
+    }
+}
+
+/// The move set of a strand without pseudoknots: its loops (a
+/// `LoopTable`) and the moves of each loop. A move changes a few loops;
+/// only their moves, and the moves of the loops next to them that depend
+/// on them, are computed again.
 pub struct LoopNeighbors<E: EnergyModel> {
     loop_table: LoopTable<E>,
     /// The moves of each loop, by the loop index of the table (empty for
     /// stale loops).
     loops: Vec<LoopMoves>,
-    /// The energy change of deleting the pair (i, j), at i.
-    del: Vec<i32>,
     types: MoveTypes,
 }
 
@@ -52,12 +77,12 @@ impl<E: EnergyModel> LoopNeighbors<E> {
     }
 
     /// Activation energy -> for add moves it is delta-E
-    /// We should be able to change this for alternative 
+    /// We should be able to change this for alternative
     /// rate models, but do not break detailed balance.
     /// None if a new loop does not fit (see `LoopTable::fits`).
-    fn get_add_activation_energy(&self, 
+    fn get_add_activation_energy(&self,
         index: usize,
-        i: usize, 
+        i: usize,
         j: usize,
     ) -> Option<i32> {
         let ltab = &self.loop_table;
@@ -72,8 +97,8 @@ impl<E: EnergyModel> LoopNeighbors<E> {
     }
 
     /// Returns how the free energy changes if the move is applied.
-    fn get_del_activation_energy(&self, 
-        i: usize, 
+    fn get_del_activation_energy(&self,
+        i: usize,
         j: usize,
     ) -> i32 {
         let (outer, outer_en) = self.loop_table.geti(i);
@@ -83,71 +108,28 @@ impl<E: EnergyModel> LoopNeighbors<E> {
         combo_energy - (outer_en + inner_en)
     }
 
-    fn init_del_neighbors(&mut self) {
-        let pairs: Vec<_> = self.loop_table.pairs().collect();
-        for (i, j) in pairs {
-            self.del[i] = self.get_del_activation_energy(i, j);
-        }
+    /// The energy change of deleting the pair (i, j), i < j, stored with
+    /// the loop that owns it: the loop outside of the pair.
+    fn del_energy(&self, i: usize, j: usize) -> i32 {
+        let del = Move::Del { i, j };
+        self.loops[self.loop_table.loop_lookup(i)].del.iter()
+            .find(|(mv, _)| *mv == del)
+            .expect("A pair has a delete move.").1
     }
 
-    /// The add moves of a loop that is replaced or gone.
-    #[inline(always)]
-    fn take_add(&mut self, idx: usize) -> Neighbors {
-        std::mem::take(&mut self.loops[idx].add)
+    /// The deletes of the branches of a loop (all pairs but the closing
+    /// pair).
+    fn del_of_loop(&self, index: usize) -> Neighbors {
+        let (l, _) = self.loop_table.get(index);
+        let pairs = l.index_pairs();
+        let branches = &pairs[usize::from(l.closing().is_some())..];
+        branches.iter().map(|&(i, j)| (Move::Del { i, j }, self.get_del_activation_energy(i, j))).collect()
     }
 
-    /// The three-way shifts of a loop that is replaced or gone.
-    #[inline(always)]
-    fn take_three_way(&mut self, idx: usize) -> Neighbors {
-        std::mem::take(&mut self.loops[idx].three_way)
-    }
-
-    /// The four-way shifts of a loop that is replaced or gone.
-    #[inline(always)]
-    fn take_four_way(&mut self, idx: usize) -> Neighbors {
-        std::mem::take(&mut self.loops[idx].four_way)
-    }
-
-    /// The three-way shifts of a loop, computed and stored (none if they
-    /// are off).
-    #[inline(always)]
-    fn three_way(&mut self, idx: usize) -> Neighbors {
-        if !self.types.three_way {
-            return Vec::new();
-        }
-        let moves = three_way_shifts(&self.loop_table, idx);
-        self.moves_of(idx).three_way = moves.clone();
-        moves
-    }
-
-    /// The four-way shifts of a loop, computed and stored (none if they are
-    /// off).
-    #[inline(always)]
-    fn four_way(&mut self, idx: usize) -> Neighbors {
-        if !self.types.four_way {
-            return Vec::new();
-        }
-        let moves = four_way_shifts(&self.loop_table, idx);
-        self.moves_of(idx).four_way = moves.clone();
-        moves
-    }
-
-    fn init_loop_neighbors(&mut self) {
-        for lli in 0..self.loop_table.loops_len() {
-            self.get_add_neighbors_per_loop(lli);
-            if self.types.a_to_i {
-                self.moves_of(lli).edit = self.edit_of_loop(lli);
-            }
-
-            self.three_way(lli);
-            self.four_way(lli);
-        }
-    }
-
-    fn get_add_neighbors_per_loop(&mut self, index: usize) -> &Neighbors {
+    fn add_of_loop(&self, index: usize) -> Neighbors {
         let (combo, _) = self.loop_table.get(index);
         let unpaired: Vec<usize> = combo.stretches().flat_map(|s| s.unpaired).collect();
-        let mut neighbors = Vec::new(); 
+        let mut neighbors = Vec::new();
         for (idx_i, &i) in unpaired.iter().enumerate() {
             for &j in &unpaired[idx_i + 1..] {
                 if j <= i + self.loop_table.min_hairpin_size() {
@@ -156,13 +138,27 @@ impl<E: EnergyModel> LoopNeighbors<E> {
                 if self.loop_table.can_pair(i, j)
                     && let Some(barrier) = self.get_add_activation_energy(index, i, j)
                 {
-                    neighbors.push((Move::Add { i, j }, barrier)); 
+                    neighbors.push((Move::Add { i, j }, barrier));
                 }
             }
         }
-        let moves = self.moves_of(index);
-        moves.add = neighbors;
-        &moves.add
+        neighbors
+    }
+
+    /// The three-way and four-way shifts of a loop (none if they are off).
+    fn shifts_of(&self, idx: usize) -> (Neighbors, Neighbors) {
+        let three_way = if self.types.three_way { three_way_shifts(&self.loop_table, idx) } else { Vec::new() };
+        let four_way = if self.types.four_way { four_way_shifts(&self.loop_table, idx) } else { Vec::new() };
+        (three_way, four_way)
+    }
+
+    /// Compute all moves of a loop.
+    fn compute_loop(&mut self, idx: usize) {
+        let add = self.add_of_loop(idx);
+        let del = self.del_of_loop(idx);
+        let (three_way, four_way) = self.shifts_of(idx);
+        let edit = if self.types.a_to_i { self.edit_of_loop(idx) } else { None };
+        *self.moves_of(idx) = LoopMoves { add, del, three_way, four_way, edit };
     }
 
     /// The A-to-I edit of a loop, if it is a 1x1 interior loop with an A
@@ -192,223 +188,125 @@ impl<E: EnergyModel> LoopNeighbors<E> {
         Some((Move::Edit { i, j }, paired - l_en))
     }
 
-    /// The edits of changed loops: those of the loops before (replaced or
-    /// gone) that are not proposed again are old, those of the loops after
-    /// are new.
-    fn edit_moves(&mut self, before: &[usize], after: &[usize], old: &mut Neighbors, new: &mut Neighbors) {
-        if !self.types.a_to_i {
-            return;
+    /// Compute the moves of changed loops again, after the loop table is
+    /// updated, and return the changed groups. `loops` are new or replaced
+    /// in place: all their moves change. `gone` loops are stale and have
+    /// no moves. Of the loops next to them, the delete of the closing pair
+    /// of a changed loop changes (the loop outside owns it), and the
+    /// shifts, which depend on the loops on both sides of a pair.
+    fn update_loops(&mut self, loops: &[usize], gone: &[usize]) -> Vec<usize> {
+        let mut changed = Vec::new();
+        for &l in gone {
+            self.loops[l] = LoopMoves::default();
+            changed.extend(KINDS * l..KINDS * (l + 1));
         }
-        let removed: Neighbors = before.iter().filter_map(|&l| self.loops[l].edit.take()).collect();
-        let mut added = Vec::new();
-        for &l in after {
-            let edit = self.edit_of_loop(l);
-            self.moves_of(l).edit = edit;
-            added.extend(edit);
+        for &l in loops {
+            self.compute_loop(l);
+            changed.extend(KINDS * l..KINDS * (l + 1));
         }
-        old.extend(removed.into_iter().filter(|(mv, _)| !added.iter().any(|(m, _)| m == mv)));
-        new.extend(added);
-    }
-
-    /// Edit the A at i to I and add the pair (i, j).
-    pub(crate) fn apply_edit_move(&mut self, i: usize, j: usize) -> (Neighbors, Neighbors) {
-        self.loop_table.set_base(i, Base::IN);
-        self.apply_add_move(i.min(j), i.max(j))
-    }
-
-    /// The delete moves of the pairs, each followed by the shift moves of
-    /// the loop on its other side, if that loop is not among `changed`.
-    fn pair_moves(&mut self, pairs: &[(usize, usize)], changed: &[usize], moves: &mut Neighbors) {
-        for &(i, j) in pairs {
-            let delta = self.get_del_activation_energy(i, j);
-            self.del[i] = delta;
-            moves.push((Move::Del { i, j }, delta));
-            if self.types.three_way || self.types.four_way {
+        let mut next = Vec::new();
+        for &l in loops {
+            let (lp, _) = self.loop_table.get(l);
+            // The loop outside of the closing pair owns its delete.
+            if let Some((i, j)) = lp.closing() {
+                let outer = self.loop_table.loop_lookup(i);
+                if !loops.contains(&outer) {
+                    let delta = self.get_del_activation_energy(i, j);
+                    let del = Move::Del { i, j };
+                    let entry = self.loops[outer].del.iter_mut()
+                        .find(|(mv, _)| *mv == del)
+                        .expect("The outer loop has the delete.");
+                    entry.1 = delta;
+                    changed.push(KINDS * outer + DEL);
+                }
+            }
+            if !(self.types.three_way || self.types.four_way) {
+                continue;
+            }
+            for (i, j) in lp.index_pairs() {
                 for side in [self.loop_table.loop_lookup(i), self.loop_table.loop_lookup(j)] {
-                    if !changed.contains(&side) {
-                        moves.extend(self.three_way(side));
-                        moves.extend(self.four_way(side));
+                    if !loops.contains(&side) && !next.contains(&side) {
+                        next.push(side);
                     }
                 }
             }
         }
+        if self.types.three_way || self.types.four_way {
+            for l in next {
+                let (three_way, four_way) = self.shifts_of(l);
+                self.loops[l].three_way = three_way;
+                self.loops[l].four_way = four_way;
+                changed.extend([KINDS * l + THREE_WAY, KINDS * l + FOUR_WAY]);
+            }
+        }
+        changed
     }
 
-    /// The moves of new loops: their add moves, then their three-way and
-    /// their four-way shifts.
-    fn loop_moves(&mut self, loops: &[usize], moves: &mut Neighbors) {
-        for &l in loops {
-            moves.extend(self.get_add_neighbors_per_loop(l).iter().copied());
-        }
-        for &l in loops {
-            moves.extend(self.three_way(l));
-        }
-        for &l in loops {
-            moves.extend(self.four_way(l));
-        }
-    }
-
-    pub(crate) fn apply_ext_move(&mut self) -> (Neighbors, Neighbors) {
+    pub(crate) fn apply_ext_move(&mut self) -> Vec<usize> {
         let index = self.loop_table.loop_lookup(0);
         let (old, _) = self.loop_table.get(index);
         let new = old.extended();
         let new_en = self.loop_table.energy_of_loop(&new);
-        let new_pairs = new.index_pairs();
         let _ = self.loop_table.insert_loopentry(Some(index), (new, new_en));
         self.loop_table.extend_lookup(index);
-
-        let mut new_moves = Vec::new();
-        self.pair_moves(&new_pairs, &[index], &mut new_moves);
-        // The extended loop: its energy changed, and the new base can pair.
-        // No old move becomes invalid.
-        self.loop_moves(&[index], &mut new_moves);
-        let mut old_moves = Vec::new();
-        self.edit_moves(&[index], &[index], &mut old_moves, &mut new_moves);
-        (old_moves, new_moves)
+        self.update_loops(&[index], &[])
     }
 
-    pub(crate) fn apply_del_move(&mut self, i: usize, j: usize) -> (Neighbors, Neighbors) 
-    {
+    pub(crate) fn apply_del_move(&mut self, i: usize, j: usize) -> Vec<usize> {
         let o_index = self.loop_table.loop_lookup(i);
         let i_index = self.loop_table.loop_lookup(j);
+        let delta = self.del_energy(i, j);
 
-        // Remove all old neighbors related to deletion.
-        let delta = self.del[i];
-        let _ = self.take_add(i_index);
-        let old_tw_shift_outer = self.take_three_way(o_index);
-        let old_tw_shift_inner = self.take_three_way(i_index);
-        let old_fw_shift_outer = self.take_four_way(o_index);
-        let old_fw_shift_inner = self.take_four_way(i_index);
-
-        // Filter for all moves that cannot be regenerated. That is, 
-        // they depend on the presence of the removed pair.
-        let old_moves: Neighbors =
-            [old_tw_shift_outer,
-             old_tw_shift_inner,
-             old_fw_shift_outer,
-             old_fw_shift_inner].into_iter()
-            .flatten()
-            .filter(move |(mv, _)| mv.conflicts((i, j)))
-            .chain(std::iter::once((Move::Del { i, j }, delta)))
-            .collect();
-
-        // Update the LoopTable.
         let (outer, o_en) = self.loop_table.get(o_index);
         let (inner, i_en) = self.loop_table.get(i_index);
         let combo = outer.join_loop(inner);
-        let combo_pairs = combo.index_pairs();
         let c_en = o_en + i_en + delta;
         debug_assert_eq!(c_en, self.loop_table.energy_of_loop(&combo));
 
-        let c_index = self.loop_table
-            .insert_loopentry(Some(o_index), (combo, c_en));
+        let c_index = self.loop_table.insert_loopentry(Some(o_index), (combo, c_en));
         self.loop_table.mark_stale(i_index);
         self.loop_table.update_lookup(c_index);
         if j != self.loop_table.delete_pair(i) {
             panic!("Inconsistent pair-list entry.");
         }
-
-        let mut old_moves = old_moves;
-        let mut new_moves = Vec::new();
-        self.pair_moves(&combo_pairs, &[c_index], &mut new_moves);
-        self.loop_moves(&[c_index], &mut new_moves);
-        self.edit_moves(&[o_index, i_index], &[c_index], &mut old_moves, &mut new_moves);
-        (old_moves, new_moves)
+        self.update_loops(&[c_index], &[i_index])
     }
 
-    pub(crate) fn apply_add_move(&mut self, i: usize, j: usize) -> (Neighbors, Neighbors) 
-    {
-        // Get the original "combo" loop index
+    pub(crate) fn apply_add_move(&mut self, i: usize, j: usize) -> Vec<usize> {
         let c_index = self.loop_table.loop_lookup(i);
-        debug_assert_eq!(c_index, self.loop_table.loop_lookup(j), 
+        debug_assert_eq!(c_index, self.loop_table.loop_lookup(j),
             "Missing loop_lookup entry for j.");
 
-        // Remove all old neighbors related to addition.
-        let old_add_moves = self.take_add(c_index);
-        let old_tw_shift = self.take_three_way(c_index);
-        let old_fw_shift = self.take_four_way(c_index);
-        // Filter for all moves that cannot be regenerated. That is, 
-        // they cross the newly added pair.
-        let old_moves: Neighbors =
-            [old_add_moves,
-             old_tw_shift,
-             old_fw_shift].into_iter()
-            .flatten()
-            .filter(move |(mv, _)| mv.conflicts((i, j)))
-            .collect();
-
-        // Update the LoopTable.
-        let (combo, c_en) = self.loop_table.get(c_index);
-        let combo_pairs = combo.index_pairs();
+        let (combo, _) = self.loop_table.get(c_index);
         let (outer, inner) = combo.split_loop(i, j);
         let o_en = self.loop_table.energy_of_loop(&outer);
         let i_en = self.loop_table.energy_of_loop(&inner);
-        let delta = (o_en + i_en) - c_en; 
 
         self.loop_table.insert_pair(i, j);
         let o_index = self.loop_table.insert_loopentry(Some(c_index), (outer, o_en));
         let i_index = self.loop_table.insert_loopentry(None, (inner, i_en));
         self.loop_table.update_lookup(o_index);
         self.loop_table.update_lookup(i_index);
-
-        let mut new_moves = Vec::new();
-        self.pair_moves(&combo_pairs, &[o_index, i_index], &mut new_moves);
-        self.del[i] = -delta;
-        new_moves.push((Move::Del { i, j }, -delta));
-        self.loop_moves(&[o_index, i_index], &mut new_moves);
-        let mut old_moves = old_moves;
-        self.edit_moves(&[c_index], &[o_index, i_index], &mut old_moves, &mut new_moves);
-        (old_moves, new_moves)
+        self.update_loops(&[o_index, i_index], &[])
     }
 
-    pub(crate) fn apply_three_way_shift_move(
-        &mut self, 
-        mv: &Move, 
-        k: usize,
-    ) -> (Neighbors, Neighbors) {
+    /// Edit the A at i to I and add the pair (i, j).
+    pub(crate) fn apply_edit_move(&mut self, i: usize, j: usize) -> Vec<usize> {
+        self.loop_table.set_base(i, Base::IN);
+        self.apply_add_move(i.min(j), i.max(j))
+    }
 
+    pub(crate) fn apply_three_way_shift_move(&mut self, mv: &Move) -> Vec<usize> {
         let (i, j) = mv.deleted_pair();
         let (p, q) = mv.added_pair();
-
         let o_index = self.loop_table.loop_lookup(i);
         let i_index = self.loop_table.loop_lookup(j);
-        let k_index = self.loop_table.loop_lookup(k);
-        debug_assert!(o_index == k_index || i_index == k_index);
 
-        // Remove all old neighbors related to shift.
-        let delta = self.del[i];
-        let old_add_init = self.take_add(k_index);
-        let old_tw_shift_outer = self.take_three_way(o_index);
-        let old_tw_shift_inner = self.take_three_way(i_index);
-        let old_fw_shift_outer = self.take_four_way(o_index);
-        let old_fw_shift_inner = self.take_four_way(i_index);
-
-        // Filter for all moves that cannot be regenerated. That is, 
-        // they depend on the presence of the removed pair.
-        let old_moves: Neighbors =
-            old_add_init.into_iter()
-            .filter(|(mv, _)| mv.conflicts((p, q)))
-            .chain(old_tw_shift_outer) 
-            .chain(old_tw_shift_inner)
-            .chain(old_fw_shift_outer)
-            .chain(old_fw_shift_inner)
-            .filter(|(mv, _)| mv.conflicts((p, q)) || mv.conflicts((i, j)))
-            .chain(std::iter::once((Move::Del { i, j }, delta)))
-            .collect();
-
-        let (outer, o_en) = self.loop_table.get(o_index);
-        let (inner, i_en) = self.loop_table.get(i_index);
-
-        let combo = outer.join_loop(inner);
-        let combo_pairs = combo.index_pairs();
-        let (new_outer, new_inner) = combo.split_loop(p, q);
+        let (outer, _) = self.loop_table.get(o_index);
+        let (inner, _) = self.loop_table.get(i_index);
+        let (new_outer, new_inner) = outer.join_loop(inner).split_loop(p, q);
         let new_o_en = self.loop_table.energy_of_loop(&new_outer);
         let new_i_en = self.loop_table.energy_of_loop(&new_inner);
-
-        // This is a bit annoying for del_delta. 
-        let c_en = o_en + i_en + delta;
-        debug_assert_eq!(c_en, self.loop_table.energy_of_loop(&combo));
-        let del_delta = c_en - (new_o_en + new_i_en);
 
         let _ = self.loop_table.insert_loopentry(Some(o_index), (new_outer, new_o_en));
         let _ = self.loop_table.insert_loopentry(Some(i_index), (new_inner, new_i_en));
@@ -418,63 +316,18 @@ impl<E: EnergyModel> LoopNeighbors<E> {
             panic!("Inconsistent pair-list entry.");
         }
         self.loop_table.insert_pair(p, q);
-
-        let mut new_moves = Vec::new();
-        self.pair_moves(&combo_pairs, &[o_index, i_index], &mut new_moves);
-        self.del[p] = del_delta;
-        new_moves.push((Move::Del { i: p, j: q }, del_delta));
-        self.loop_moves(&[o_index, i_index], &mut new_moves);
-        let mut old_moves = old_moves;
-        self.edit_moves(&[o_index, i_index], &[o_index, i_index], &mut old_moves, &mut new_moves);
-        (old_moves, new_moves)
+        self.update_loops(&[o_index, i_index], &[])
     }
 
-    pub(crate) fn apply_four_way_shift_move(
-        &mut self, 
-        mv: &Move, 
-    ) -> (Neighbors, Neighbors) {
+    pub(crate) fn apply_four_way_shift_move(&mut self, mv: &Move) -> Vec<usize> {
         let ((i, j), (k, l)) = mv.deleted_pairs();
-
-        let (center_idx, merge1_idx, merge2_idx, inside, outer1, outer2) = 
+        let ((p, q), (m, n)) = mv.added_pairs();
+        let (center_idx, merge1_idx, merge2_idx, inside, outer1, outer2) =
             four_way_loops(&self.loop_table, mv);
 
-        // Remove all old neighbors related to shift.
-        let deld1 = self.del[i];
-        let deld2 = self.del[k];
-        let old_add_center = self.take_add(center_idx);
-        let old_add_merge1 = self.take_add(merge1_idx);
-        let old_add_merge2 = self.take_add(merge2_idx);
-        let old_tw_shift_center = self.take_three_way(center_idx);
-        let old_tw_shift_merge1 = self.take_three_way(merge1_idx);
-        let old_tw_shift_merge2 = self.take_three_way(merge2_idx);
-        let old_fw_shift_center = self.take_four_way(center_idx);
-        let old_fw_shift_merge1 = self.take_four_way(merge1_idx);
-        let old_fw_shift_merge2 = self.take_four_way(merge2_idx);
-
-        // Filter for all moves that cannot be regenerated. That is, 
-        // they depend on the presence of the added pairs.
-        let ((p, q), (m, n)) = mv.added_pairs();
-        let old_moves: Neighbors = old_add_center.into_iter()
-            .chain(old_add_merge1) 
-            .chain(old_add_merge2) 
-            .chain(old_tw_shift_center) 
-            .chain(old_tw_shift_merge1) 
-            .chain(old_tw_shift_merge2) 
-            .chain(old_fw_shift_center) 
-            .chain(old_fw_shift_merge1) 
-            .chain(old_fw_shift_merge2) 
-            .filter(|(mv, _)| mv.conflicts((p, q)) || mv.conflicts((m, n)))
-            .chain(std::iter::once((Move::Del { i, j }, deld1)))
-            .chain(std::iter::once((Move::Del { i: k, j: l }, deld2)))
-            .collect();
-
-        let inside_pairs = inside.index_pairs();
-        let outer1_pairs = outer1.index_pairs();
-        let outer2_pairs = outer2.index_pairs();
-        let inside_en = self.loop_table.energy_of_loop(&inside);  
+        let inside_en = self.loop_table.energy_of_loop(&inside);
         let outer1_en = self.loop_table.energy_of_loop(&outer1);
         let outer2_en = self.loop_table.energy_of_loop(&outer2);
-
         let in_idx = self.loop_table.insert_loopentry(Some(center_idx), (inside, inside_en));
         let o1_idx = self.loop_table.insert_loopentry(Some(merge1_idx), (outer1, outer1_en));
         let o2_idx = self.loop_table.insert_loopentry(Some(merge2_idx), (outer2, outer2_en));
@@ -489,18 +342,7 @@ impl<E: EnergyModel> LoopNeighbors<E> {
         }
         self.loop_table.insert_pair(p, q);
         self.loop_table.insert_pair(m, n);
-
-        // The pairs of the new loops, the two new pairs once (in `inside`).
-        let pairs: Vec<(usize, usize)> = inside_pairs.into_iter()
-            .chain(outer1_pairs.into_iter().chain(outer2_pairs).filter(|&(a, _)| a != p && a != m))
-            .collect();
-        let mut new_moves = Vec::new();
-        self.pair_moves(&pairs, &[in_idx, o1_idx, o2_idx], &mut new_moves);
-        self.loop_moves(&[in_idx, o1_idx, o2_idx], &mut new_moves);
-        let mut old_moves = old_moves;
-        self.edit_moves(&[center_idx, merge1_idx, merge2_idx], &[in_idx, o1_idx, o2_idx],
-            &mut old_moves, &mut new_moves);
-        (old_moves, new_moves)
+        self.update_loops(&[in_idx, o1_idx, o2_idx], &[])
     }
 }
 
@@ -509,7 +351,6 @@ impl<E: EnergyModel> Clone for LoopNeighbors<E> {
         Self {
             loop_table: self.loop_table.clone(),
             loops: self.loops.clone(),
-            del: self.del.clone(),
             types: self.types,
         }
     }
@@ -523,11 +364,10 @@ impl<E: EnergyModel> fmt::Display for LoopNeighbors<E> {
 
 impl<E: EnergyModel> From<(LoopTable<E>, MoveTypes)> for LoopNeighbors<E> {
     fn from((loop_table, types): (LoopTable<E>, MoveTypes)) -> Self {
-        let del = vec![0; loop_table.sequence_length()];
-        let mut moves = LoopNeighbors { loop_table, loops: Vec::new(), del, types };
-
-        moves.init_del_neighbors();
-        moves.init_loop_neighbors();
+        let mut moves = LoopNeighbors { loop_table, loops: Vec::new(), types };
+        for l in 0..moves.loop_table.loops_len() {
+            moves.compute_loop(l);
+        }
         moves
     }
 }
@@ -559,48 +399,23 @@ impl<E: EnergyModel> MoveSet for LoopNeighbors<E> {
         self.loop_table().sequence()
     }
 
-    fn propose_moves(&self) -> impl Iterator<Item = (Move, i32)> + '_ {
-        let ltab = self.loop_table();
-
-        let add_moves = self.loops.iter().flat_map(|m| m.add.iter().copied());
-        let del_moves = ltab.pairs().map(|(i, j)| (Move::Del { i, j }, self.del[i]));
-        let tw_moves = self.loops.iter().flat_map(|m| m.three_way.iter().copied());
-        let fw_moves = self.loops.iter().flat_map(|m| m.four_way.iter().copied());
-        let edit_moves = self.loops.iter().filter_map(|m| m.edit);
-
-        add_moves
-            .chain(del_moves)
-            .chain(tw_moves)
-            .chain(fw_moves)
-            .chain(edit_moves)
+    fn move_groups(&self) -> impl Iterator<Item = &[(Move, i32)]> + '_ {
+        self.loops.iter().flat_map(|m| (0..KINDS).map(|kind| m.group(kind)))
     }
 
-    fn apply_move(&mut self, mv: &Move) -> (Neighbors, Neighbors) {
-        match &mv {
-            Move::Add { i, j } => { 
-                self.apply_add_move(*i, *j)
-            },
-            Move::Del { i, j } => { 
-                self.apply_del_move(*i, *j)
-            },
-            mv @ Move::ShiftIK { k, .. } => { 
-                self.apply_three_way_shift_move(mv, *k)
-            },
-            mv @ Move::ShiftJK { k, .. } => { 
-                self.apply_three_way_shift_move(mv, *k)
-            },
-            mv @ Move::ShiftIKLJ { .. } => { 
-                self.apply_four_way_shift_move(mv)
-            },
-            mv @ Move::ShiftILJK { .. } => { 
-                self.apply_four_way_shift_move(mv)
-            },
-            Move::Edit { i, j } => {
-                self.apply_edit_move(*i, *j)
-            },
+    fn move_group(&self, g: usize) -> &[(Move, i32)] {
+        self.loops[g / KINDS].group(g % KINDS)
+    }
+
+    fn apply_move(&mut self, mv: &Move) -> Vec<usize> {
+        match *mv {
+            Move::Add { i, j } => self.apply_add_move(i, j),
+            Move::Del { i, j } => self.apply_del_move(i, j),
+            Move::ShiftIK { .. } | Move::ShiftJK { .. } => self.apply_three_way_shift_move(mv),
+            Move::ShiftIKLJ { .. } | Move::ShiftILJK { .. } => self.apply_four_way_shift_move(mv),
+            Move::Edit { i, j } => self.apply_edit_move(i, j),
         }
     }
-
 }
 
 impl<E: EnergyModel> Elongation for LoopNeighbors<E> {
@@ -612,7 +427,7 @@ impl<E: EnergyModel> Elongation for LoopNeighbors<E> {
         self.loop_table().lookup_len()
     }
 
-    fn apply_extension(&mut self) -> (Neighbors, Neighbors) {
+    fn apply_extension(&mut self) -> Vec<usize> {
         self.apply_ext_move()
     }
 }
@@ -725,13 +540,10 @@ mod tests {
         let actual: HashSet<_> = nb1.iter().map(|(mv, _)| mv).cloned().collect();
         assert_eq!(actual, expected);
 
-        let (del, add) = adm.apply_move(&Move::ShiftJK{ i: 3, j: 9, k: 0 });
-
-        let expected: HashSet<_> = [pp2, pp3, pp4, pp5].into_iter().collect();
-        let actual: HashSet<_> = del.iter().map(|(mv, _)| mv).cloned().collect();
-        assert_eq!(actual, expected);
+        // The moves of "(........)".
+        let _ = changed_groups(&mut adm, &Move::ShiftJK{ i: 3, j: 9, k: 0 });
         let expected: HashSet<_> = [pp1, ad1, ad2, ad3, ad4, ad5, ad6, ad7, ad8, ad9, ad0].into_iter().collect();
-        let actual: HashSet<_> = add.iter().map(|(mv, _)| mv).cloned().collect();
+        let actual: HashSet<_> = adm.propose_moves().map(|(mv, _)| mv).collect();
         assert_eq!(actual, expected);
     }
 
@@ -756,16 +568,57 @@ mod tests {
         let actual: HashSet<_> = nb1.iter().map(|(mv, _)| mv).cloned().collect();
         assert_eq!(actual, expected);
 
-        let (del, add) = adm.apply_move(&pp4);
-        let expected: HashSet<_> = [pp2, pp3, pp4].into_iter().collect();
-        let actual: HashSet<_> = del.iter().map(|(mv, _)| mv).cloned().collect();
-        assert_eq!(actual, expected);
+        let _ = changed_groups(&mut adm, &pp4);
         let expected: HashSet<_> = [pp1, am1, am2, am3].into_iter().collect();
-        let actual: HashSet<_> = add.iter().map(|(mv, _)| mv).cloned().collect();
+        let actual: HashSet<_> = adm.propose_moves().map(|(mv, _)| mv).collect();
         assert_eq!(actual, expected);
     }
 
+    /// Apply a move: groups that are not listed as changed have the same
+    /// moves as before. Returns the changed groups.
+    fn changed_groups<E: EnergyModel>(adm: &mut LoopNeighbors<E>, mv: &Move) -> Vec<usize> {
+        let before: Vec<Vec<(Move, i32)>> = adm.move_groups().map(|group| group.to_vec()).collect();
+        let changed = adm.apply_move(mv);
+        for (g, moves) in before.iter().enumerate() {
+            if !changed.contains(&g) {
+                assert_eq!(adm.move_group(g), &moves[..], "group {g} after {mv:?}");
+            }
+        }
+        for g in before.len()..adm.move_groups().count() {
+            assert!(changed.contains(&g) || adm.move_group(g).is_empty(), "new group {g} after {mv:?}");
+        }
+        changed
+    }
 
+    /// After every move of a random walk, the groups that are not listed
+    /// as changed are unchanged, and the moves are those built from scratch.
+    #[test]
+    fn unchanged_groups_after_moves() {
+        use rand::{RngExt, SeedableRng};
+        use rand::rngs::StdRng;
+        let model = Arc::new(Fuzzyfold::default());
+        let types = MoveTypes { a_to_i: true, ..MoveTypes::SHIFTS };
+        let mut rng = StdRng::seed_from_u64(5);
+        for (seq, db) in [
+            ("GGGAGCUAAAGCUCCCAUCGGCAUUAGCCGAUGGGAAAGCAUCC", "((((((....))))))............................"),
+            ("GCGACGCAAAAGCGCCGCAAGCGACGCAAAAGCGCCGC", "(((.(((....))).)))..(((.(((....))).)))"),
+            ("GCGCAAAAGCGCAAAAAGCGCUUUUGCGC^", ".............................^"),
+        ] {
+            let pairs = MultiPairTable::try_from(db).unwrap();
+            let sequence = NucleotideVec::try_from(seq).unwrap();
+            let mut adm = LoopNeighbors::try_from((sequence, &pairs, model.clone(), types)).unwrap();
+            for _ in 0..500 {
+                let moves: Vec<_> = adm.propose_moves().collect();
+                let (mv, _) = moves[rng.random_range(0..moves.len())];
+                let _ = changed_groups(&mut adm, &mv);
+                let pairs = MultiPairTable::try_from(&adm.current_structure()).unwrap();
+                let fresh = LoopNeighbors::try_from((adm.current_sequence().clone(), &pairs, model.clone(), types)).unwrap();
+                let a: HashSet<_> = adm.propose_moves().collect();
+                let b: HashSet<_> = fresh.propose_moves().collect();
+                assert_eq!(a, b, "{}", adm.current_structure());
+            }
+        }
+    }
 
     #[test]
     fn a_to_i_edit_of_a_1x1_loop() {
