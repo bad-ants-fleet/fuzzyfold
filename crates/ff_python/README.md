@@ -27,46 +27,77 @@ All energies are in kcal/mol.
 ```python
 import fuzzyfold as ff
 
+seq, hairpin = "GGGGAAACCCC", "((((...))))"
+vrna = ff.ViennaRNA()                         # as ViennaRNA 2.6, rna_turner_2004 at 37 C
+vrna.energy_of_structure(seq, hairpin)        # -4.5 kcal/mol, as RNAeval -d2
+model = ff.Fuzzyfold(params="rna_turner_2004")
+model.energy_of_structure(seq, hairpin)       # -4.5: the same loop energies
 model = ff.Fuzzyfold()                        # rna_extended at 37 C
 model = ff.Fuzzyfold(params="dna", celsius=25)
-model = ff.ViennaRNA(celsius=25)              # as ViennaRNA 2.6, no pseudoknots
-model.energy_of_structure("UGCCUAGAGAGUCAGGUGAU", ".((((.((...))))))...")   # kcal/mol
 ```
 
 `params` is `"rna_extended"` (Turner 2004 with special hairpins and
 modified bases; default of `Fuzzyfold`), `"rna_turner_2004"` (default of
-`ViennaRNA`) or `"dna"` (Mathews 2004). 
+`ViennaRNA`) or `"dna"` (Mathews 2004).
 Strands are separated by `+` or `&`. A `^` after a strand makes it circular,
-in sequence and structure. `Fuzzyfold` evaluates circular strands also with
-pseudoknots and together with other strands (`ViennaRNA` only a circle
-alone); kinetics simulate a circular strand alone, without pseudoknots.
-`ViennaRNA` warns for circular strands: it scores the open circle as 0,
-which is not the reference state of the structured circles.
+in sequence and structure.
+
+`ViennaRNA` is the model of ViennaRNA 2.6, for structures without
+pseudoknots, of one or more strands, or one circular strand. `Fuzzyfold`
+is the model of fuzzyfold, preliminary and under development: the loops of
+`ViennaRNA`, and in addition
+
+- pseudoknots (see below);
+- circular strands together with other strands or with pseudoknots
+  (kinetics simulate a circular strand alone, without pseudoknots);
+- a cost for the open circle, the initiation of a hairpin loop of its
+  ring. `ViennaRNA` scores the open circle as 0, which is not the
+  reference state of the structured circles, and warns for circular
+  strands.
 
 ### Pseudoknots
 
 ```python
 model = ff.Fuzzyfold()
 seq, pk = "GCGAUUUCUGACCGCUUUUUUGUCAG", "[[[....(((((]]]......)))))"
-model.energy_of_structure(seq, pk)            # -3.57
-for level, term, energy in model.energy_terms(seq, pk):
-    print("  " * level, term, energy)
-ff.stems(pk)                                  # [(pairs, strained), ...]
+model.energy_of_structure(seq, pk)            # -3.20
+for term, energy in model.energy_terms(seq, pk):
+    print(term, energy)
+ff.stems(pk)                                  # [(pairs, "pkstem" or "branch"), ...]
 ```
 
 Pseudoknots use `()[]{}<>` and the letter families `Aa` to `Zz`. They are 
 evaluated with pseudoknot terms on top of the nearest neighbor model, the
-same as `ff-eval`.
-For now, every parameter set uses the same pseudoknot parameters, from a
-preliminary training on the HotKnots data sets, not rescaled with
-temperature.
+same as `ff-eval`. The pseudoknot model is preliminary and not yet
+published; `PKParams` in the documentation of ff_energy explains it.
+For now, every parameter set uses the same pseudoknot parameters, which are
+not rescaled with temperature. Pseudoknots of at most two stems (H-types,
+kissing hairpins) are evaluated with coaxial stacks, and the arcs that the
+stacked helices need; `ff.Fuzzyfold(h_type_model=False)` evaluates them
+like all other pseudoknots, without stacks.
+The lowest configuration of such a pseudoknot counts;
+`ff.Fuzzyfold(assignment_sum=True)` sums them as an ensemble instead.
 
-- `energy_terms` lists each loop and, for a pseudoknot, its terms (the
-  loops of its strained stems, and the helix ends of its loops), with their
-  level: the content of `ff-eval -v`.
+- `energy_terms` lists the terms of the energy in the order of evaluation:
+  each unit of evaluation (a loop, or the loops of pseudoknots) and the
+  duplex initiation, the content of `ff-eval -v`; with `parts=True` the
+  parts of each unit instead (initiations, mismatches, stacks, the strained
+  loops of a pseudoknot), the content of `ff-eval -vv`. They sum to the
+  energy.
 - `stems` returns the stems of the pseudoknots as the evaluation 
-  sees them, each as its pairs and whether it is strained (scaled, Pb) or
-  relaxed.
+  sees them, each as its pairs and `"pkstem"` (strained: on a cycle of the
+  loop graph) or `"branch"` (a helix in a strained segment of a
+  pseudoloop). Helices that cross only in the drawing are not listed. A
+  stem here is a helix: a pkstem that passes a multiloop or an open loop
+  is listed as its helices.
+- `units` returns the loop decomposition: per unit of evaluation, `"loop"`
+  or `"pk_loops"`, and its traced loops (pairs in loop order, `"closed"`,
+  `"open"` or `"wrap"`, and for a pseudoloop which segments are strained).
+  The links of pkstems (loops that a cycle of the loop graph only passes:
+  stacks, bulges, interior loops, and multiloops or open loops with two
+  pairs on the cycle) are regular loops. `examples/ff_loop_graph.py` draws the loop graph from it.
+- `pkstems` returns the pkstems of the pseudoknots: number of pairs and
+  end pairs.
 
 ## Structures
 
@@ -90,6 +121,12 @@ ff.density(s)           # 2
 - `density`: the largest number of bands of one pseudoknotted region that
   span a common position; 1 for nested structures, 2 for H-types and
   kissing hairpins.
+
+Closed regions and bands follow Rastegari & Condon (2007), J. Comput.
+Biol. 14(1):16-32, https://doi.org/10.1089/cmb.2006.0108, defined there
+for one linear strand. For several and circular strands (an extension of
+fuzzyfold), a band is cut at a strand break or wrap, so the density
+depends on the order of the strands and on where a circle is cut.
 
 ## Kinetics
 

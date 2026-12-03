@@ -1,4 +1,4 @@
-use crate::parameters::tables::LoopParams;
+use crate::parameters::nn_parameterset::LoopParams;
 
 pub static HAIRPIN: LoopParams = [
     i32::MAX, /*   0 */

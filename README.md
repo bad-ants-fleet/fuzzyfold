@@ -24,12 +24,14 @@ workflows.
   parameterization
 - Ensemble-level occupancy analysis via aggregation of parallel trajectories
 - Co-transcriptional folding trajectories
+- Energy evaluation compatible with ViennaRNA 2.6 (`ViennaRNA`, as
+  `RNAeval -d2`), of one or more strands, or one circular strand
 - Thermodynamic parameters: RNA (Turner 2004), DNA (Mathews 2004, from
   RNAstructure), extended sets including modification parameters and
   special hairpin parameters
-- Energy evaluation compatible with ViennaRNA 2.6 (`ViennaRNA`)
-- Energy evaluation of pseudoknots and multi-stranded complexes, independent
-  of the order of the strands
+- The energy model of fuzzyfold (`Fuzzyfold`, preliminary): the loops of
+  ViennaRNA, circular strands together with other strands, and a
+  preliminary, not yet published model of pseudoknots
 - Pure Rust workspace: straightforward installation via `cargo`, reproducible
   builds, no external runtime dependencies
 - Python bindings for rapid prototyping and custom analysis workflows

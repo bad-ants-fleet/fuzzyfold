@@ -6,7 +6,7 @@
 //! where the circle is cut.
 
 use ff_structure::{MultiPairTable, MultiStruct};
-use ff_energy::{EnergyModel, Fuzzyfold, NucleotideVec};
+use ff_energy::{EnergyModel, EnergyTerms, Fuzzyfold, LoopDecomposition, NucleotideVec};
 
 const SETS: [(&str, &str); 2] = [
     (include_str!("../benches/data/benchmark_random_pseudoknots_len50.vrna"),
@@ -61,6 +61,23 @@ fn pseudoknot_energies_as_recorded() {
                 &MultiPairTable::try_from(d.as_str()).unwrap()).unwrap()
         }).collect();
         assert_eq!(found, expected, "one four circular four-circular\n{seq}\n{db}");
+    }
+}
+
+/// The parts of every unit (`EnergyTerms`) sum to its energy (`EnergyModel`),
+/// in every variant.
+#[test]
+fn parts_sum_to_units() {
+    let model = Fuzzyfold::default();
+    for (seq, db, _) in records() {
+        for (s, d) in variants(seq).iter().zip(variants(db)) {
+            let (s, mpt) = (NucleotideVec::try_from(s.as_str()).unwrap(), MultiPairTable::try_from(d.as_str()).unwrap());
+            for u in mpt.units() {
+                let mut sum = 0;
+                let e = model.terms_of_unit(&s, &u, &mut |_, e| sum += e).unwrap();
+                assert_eq!((sum, e), (e, model.energy_of_unit(&s, &u).unwrap()), "{u}\n{d}");
+            }
+        }
     }
 }
 

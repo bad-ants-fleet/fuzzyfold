@@ -1,4 +1,4 @@
-use crate::parameters::tables::DangleParams;
+use crate::parameters::nn_parameterset::DangleParams;
 
 pub static DANGLE5_EN37: DangleParams = [
     /* [cl] [D]:    A      C      G      U */

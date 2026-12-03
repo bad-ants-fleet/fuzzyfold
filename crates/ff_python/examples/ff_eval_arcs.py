@@ -8,8 +8,9 @@ Input (file or stdin), as for ff-eval:
     STRUCTURE       (dot-bracket; ()[]{}<> and Aa..Zz for pseudoknots)
 
 Each stem of a pseudoknot gets its own color, as the energy evaluation sees
-the stems (see `fuzzyfold.stems`): strained stems are solid, relaxed stems
-dashed. Other pairs are grey. Strand breaks are dotted vertical lines.
+the stems (see `fuzzyfold.stems`): pkstems (strained stems) are solid, branches
+of pseudoloops dashed. Other pairs are grey, also where they cross in the
+drawing only. Strand breaks are dotted vertical lines.
 
 Requires the fuzzyfold Python module (crates/ff_python) and matplotlib.
 
@@ -46,13 +47,13 @@ def arc_diagram(sequence, structure, title, path):
     # The stem of each pair, if it belongs to a pseudoknot.
     style = {}
     legend = []
-    for b, (stem, strained) in enumerate(stems):
+    for b, (stem, kind) in enumerate(stems):
         color = colors[b % len(colors)]
-        line = "-" if strained else "--"
+        line = "-" if kind == "pkstem" else "--"
         for pair in stem:
             style[pair] = (color, line)
         (i, j), (p, q) = stem[0], stem[-1]
-        label = f"({i}, {j})..({p}, {q}), {'strained' if strained else 'relaxed'}"
+        label = f"({i}, {j})..({p}, {q}), {kind}"
         legend.append(Line2D([0], [0], color=color, linestyle=line, label=label))
 
     span = max((j - i for i, j in pairs), default=1)
@@ -99,14 +100,13 @@ def main():
         terms = model.energy_terms(sequence, structure)
     except ValueError as e:
         sys.exit(str(e))
-    energy = sum(e for level, _, e in terms if level == 0)
+    energy = sum(e for _, e in terms)
 
     if header:
         print(f">{header}")
     if args.verbose:
-        for level, term, e in terms:
-            indent = "  " * level + ("  " if level else "")
-            print(f"{indent}{term + ':' if level == 0 else term:<{41 - len(indent)}} {e:>6.2f}")
+        for term, e in terms:
+            print(f"{term + ':':<41} {e:>6.2f}")
     print(f"{sequence}\n{structure} {energy:>6.2f}")
 
     path = args.output or f"{(header or 'structure').split()[0]}.svg"

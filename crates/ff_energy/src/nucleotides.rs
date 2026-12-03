@@ -173,11 +173,6 @@ impl TryFrom<Vec<Base>> for NucleotideVec {
     }
 }
 
-/// The number of circular strands of a sequence.
-pub(crate) fn circular_strands(sequence: &[Base]) -> usize {
-    sequence.iter().filter(|&&b| b == Base::SW).count()
-}
-
 impl fmt::Display for NucleotideVec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for base in &self.0 {

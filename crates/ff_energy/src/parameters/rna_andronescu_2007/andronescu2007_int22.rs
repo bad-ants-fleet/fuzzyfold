@@ -1,4 +1,4 @@
-use crate::parameters::tables::Int22Params;
+use crate::parameters::nn_parameterset::Int22Params;
 
 pub static INT22: Int22Params = [
 

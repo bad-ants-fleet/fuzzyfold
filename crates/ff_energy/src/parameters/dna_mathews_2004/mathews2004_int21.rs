@@ -1,4 +1,4 @@
-use crate::parameters::tables::Int21Params;
+use crate::parameters::nn_parameterset::Int21Params;
 
 pub static INT21_EN37: Int21Params = [
     [

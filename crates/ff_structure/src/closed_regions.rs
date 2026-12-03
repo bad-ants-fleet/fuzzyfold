@@ -1,25 +1,37 @@
-//! Closed regions and bands of (pseudoknotted) secondary structures.
+//! Closed regions, bands and the pseudoknot density of a structure.
 //!
 //! A closed region is an interval [i, j] such that every base pair with one
 //! end in it has both ends in it, and no smaller interval starting at i has
 //! this property. It is nested if i pairs with j, and pseudoknotted
 //! otherwise. The pairs of a pseudoknotted region that are not part of a
 //! region inside it form its bands: chains of pairs (outer -> inner) where
-//! consecutive pairs enclose nothing but other regions.
+//! consecutive pairs enclose nothing but other regions. The density counts
+//! the bands of one region that span a common position.
 //!
-//! Strand breaks: two consecutive pairs of a band are only chained if no
-//! strand break lies between them (outside of skipped regions). A strand
-//! break there means the two pairs are not connected by a loop, so they form
-//! two bands. A strand wrap counts as a strand break here: in the order
-//! of positions it separates strands.
+//! Closed regions and bands are defined for one linear strand in:
 //!
-//! These bands follow Rastegari & Condon: a band runs across nested regions
-//! between its pairs. The strained stems of `ff_energy::Pseudoknot` do not:
-//! a stem ends at any loop other than a stack, bulge or interior loop.
-//! Used for the pseudoknot density (`ff-eval -v`).
+//! - B. Rastegari and A. Condon (2007). Parsing nucleic acid pseudoknotted
+//!   secondary structure: algorithm and applications. J. Comput. Biol.
+//!   14(1):16-32. <https://doi.org/10.1089/cmb.2006.0108>
 //!
-//! TODO: compare with the literature: whether a band chains across a
-//! pseudoknotted region inside it, and the density (Zhao).
+//! where structures of density 2 (from S. Zhao, 2005) are a class of
+//! pseudoknotted structures; see also A. Condon, B. Davy, B. Rastegari,
+//! S. Zhao and F. Tarrant (2004). Classifying RNA pseudoknotted structures.
+//! Theor. Comput. Sci. 320(1):35-50.
+//! <https://doi.org/10.1016/j.tcs.2004.03.042>
+//!
+//! Several and circular strands are an extension of fuzzyfold, not from
+//! the literature. Two consecutive pairs of a band are only chained if no
+//! strand break lies between them (outside of skipped regions): the two
+//! pairs are not connected by a loop, so they form two bands. A strand wrap
+//! counts as a strand break here: a circular strand is cut at its wrap. So
+//! the bands and the density depend on the order of strands and on where a
+//! circle is cut (see [`ClosedRegions::density`]).
+//!
+//! The bands run across nested regions between their pairs. The stems of
+//! the pseudoknots of `ff_energy` do not: a stem ends at any loop other
+//! than a stack, bulge or interior loop. The energy evaluation does not use
+//! this module; `ff-eval -v` prints the density.
 
 use crate::MultiStruct;
 use crate::MultiPairTable;
@@ -48,9 +60,6 @@ pub struct ClosedRegion {
 /// the strand wrap: a helix through the cut is two helices there, so they
 /// change when the circle is rotated. Whether a structure has a pseudoknot
 /// does not depend on the cut.
-///
-/// A structure analysis (closed regions, bands, density); the energy
-/// evaluation of `ff_energy` does not use it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClosedRegions<'a> {
     table: &'a MultiPairTable,

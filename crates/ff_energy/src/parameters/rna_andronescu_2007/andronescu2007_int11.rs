@@ -1,4 +1,4 @@
-use crate::parameters::tables::Int11Params;
+use crate::parameters::nn_parameterset::Int11Params;
 
 pub static INT11: Int11Params = [
 

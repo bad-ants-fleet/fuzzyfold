@@ -1,9 +1,5 @@
 use crate::Base;
 
-/// The temperature of the parameter sets, in degrees Celsius.
-pub(crate) const T_REF_CELSIUS: f64 = 37.0;
-/// 0 degrees Celsius in Kelvin.
-pub(crate) const ZERO_CELSIUS_KELVIN: f64 = 273.15;
 /// The longest tabulated loop; longer loops are extrapolated.
 pub const MAX_LOOP: usize = 30;
 /// Bases of the tables: A, C, G, U.

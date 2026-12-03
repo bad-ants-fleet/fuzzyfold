@@ -4,7 +4,8 @@
 use std::collections::BTreeSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use ff_structure::{MultiPairTable, MultiStruct};
-use ff_energy::{Fuzzyfold, EnergyModel, Gap, NucleotideVec, Ring, RingDecomposition};
+use ff_energy::{Fuzzyfold, EnergyModel, NucleotideVec};
+use ff_energy::decomposition::{Gap, EvalUnit, LoopDecomposition};
 
 /// A tiny deterministic generator, to keep the test free of dependencies.
 struct Lcg(u64);
@@ -101,8 +102,8 @@ fn strand_order_invariance() {
         let drawings: Vec<(String, MultiPairTable)> = permutations(complex.strands.len())
             .iter().map(|o| complex.drawing(o)).collect();
         tested += 1;
-        let pk = drawings.iter().any(|(_, mpt)| mpt.rings().iter()
-            .any(|r| matches!(r, Ring::Pseudoknot(_))));
+        let pk = drawings.iter().any(|(_, mpt)| mpt.units().iter()
+            .any(|r| matches!(r, EvalUnit::PkLoops(_))));
         with_pk += pk as usize;
 
         let energies: Vec<Result<i32, String>> = drawings.iter().map(|(seq, mpt)| {
@@ -141,17 +142,18 @@ type Flank = (End, bool);
 /// whether a loop is the exterior or a joint exterior loop.
 #[derive(Debug, Default, PartialEq)]
 struct Physical {
-    /// Closed loops (outside a pseudoknot, or interior loops of a strained stem):
-    /// scaled or not, and their helix ends.
-    loops: Vec<(bool, Vec<End>)>,
+    /// The helix ends of closed loops outside a pseudoknot (also the links of
+    /// strained stems).
+    loops: Vec<Vec<End>>,
     /// The flanks of helix ends that are exterior-type.
     exterior: BTreeSet<Flank>,
     /// The flanks of helix ends and the unpaired bases in a pseudoloop.
     pseudoloop: BTreeSet<Flank>,
     unpaired: BTreeSet<Base>,
-    /// The pairs of strained stems, and the number of groups of cycles.
+    /// The pairs of strained stems, and per pseudoknot its pkstems and
+    /// cycles.
     strained: BTreeSet<(Base, Base)>,
-    knots: usize,
+    pseudoknots: Vec<(usize, usize)>,
 }
 
 impl Physical {
@@ -177,36 +179,33 @@ impl Physical {
         let both = |p: (usize, usize)| [(end(p), false), (end(p), true)];
 
         let mut phys = Physical::default();
-        for r in mpt.rings() {
+        for r in mpt.units() {
             match &r {
-                Ring::Loop(l) => match l.gap() {
-                    Gap::None => phys.loops.push((false, l.pairs().iter().map(|&p| end(p)).collect())),
+                EvalUnit::Loop(l) => match l.gap() {
+                    Gap::None => phys.loops.push(l.pairs().iter().map(|&p| end(p)).collect()),
                     Gap::Open { .. } => phys.exterior.extend(l.pairs().iter().flat_map(|&p| both(p))),
                     Gap::Wrap { .. } => unreachable!("No circles here."),
                 },
-                Ring::Pseudoknot(pk) => {
-                    for l in pk.stacks.iter().chain(&pk.interior_loops) {
-                        phys.loops.push((true, l.pairs().iter().map(|&p| end(p)).collect()));
-                        phys.strained.extend(l.pairs().iter().map(|&p| pair(p)));
-                    }
-                    phys.knots += pk.knots;
-                    for l in &pk.loops {
-                        let pairs = l.nested.pairs();
-                        let start = match l.nested.gap() {
+                EvalUnit::PkLoops(r) => {
+                    phys.pseudoknots.extend(r.pseudoknots.iter().map(|pk| (pk.pkstems.len(), pk.cycles)));
+                    for l in &r.pseudoloops {
+                        let strained = l.strained();
+                        let pairs = l.traced.pairs();
+                        let start = match l.traced.gap() {
                             Gap::Open { five, .. } => five,
                             _ => pairs[pairs.len() - 1].1 + 1,
                         };
-                        let k = l.strained.len();
+                        let k = strained.len();
                         for (t, &(a, b)) in pairs.iter().enumerate() {
                             // The 5' flank lies in the segment before, the 3' flank in the one after.
-                            for (three, strained) in [(false, l.strained[t]), (true, l.strained[(t + 1) % k])] {
+                            for (three, strained) in [(false, strained[t]), (true, strained[(t + 1) % k])] {
                                 if strained { &mut phys.pseudoloop } else { &mut phys.exterior }
                                     .insert((end((a, b)), three));
                             }
-                            if l.stem_ends[t] {
+                            if l.pseudoknot[t].is_some() {
                                 phys.strained.insert(pair((a, b)));
                             }
-                            if l.strained[t] {
+                            if strained[t] {
                                 let c = if t == 0 { start } else { pairs[t - 1].1 + 1 };
                                 phys.unpaired.extend((c..a).map(at));
                             }
@@ -215,10 +214,11 @@ impl Physical {
                 }
             }
         }
-        for (_, ends) in &mut phys.loops {
+        for ends in &mut phys.loops {
             ends.sort_unstable();
         }
         phys.loops.sort_unstable();
+        phys.pseudoknots.sort_unstable();
         phys
     }
 }

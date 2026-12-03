@@ -1,3 +1,4 @@
+use std::fmt;
 use log::{debug, info};
 use colored::*;
 use clap::Args;
@@ -10,9 +11,11 @@ use ff_energy::EnergyModel;
 use ff_energy::Fuzzyfold;
 use ff_energy::NucleotideVec;
 use ff_energy::ViennaRNA;
-use ff_energy::Pseudoknot;
-use ff_energy::NestedLoop;
-use ff_energy::RingDecomposition;
+use ff_energy::EnergyTerms;
+use ff_energy::decomposition::PkLoops;
+use ff_energy::decomposition::Loop;
+use ff_energy::Note;
+use ff_energy::LoopDecomposition;
 use ff_energy::parameters::RNAThermoParams;
 use ff_energy::parameters::RNA_EXTENDED;
 use ff_energy::parameters::RNA_TURNER_2004;
@@ -64,6 +67,16 @@ pub struct EnergyModelArguments {
         value_name = "DNA_PRESET",
         conflicts_with_all = ["rna"])]
     pub dna: Option<Option<DnaParams>>,
+
+    /// Evaluate pseudoknots of two stems (H-types, kissing hairpins) like
+    /// all others, without coaxial stacks. With --model fuzzyfold only.
+    #[arg(long)]
+    pub no_h_type: bool,
+
+    /// Sum the configurations of a pseudoknot with coaxial stacks as an
+    /// ensemble instead of counting the lowest. With --model fuzzyfold only.
+    #[arg(long)]
+    pub assignment_sum: bool,
 }
 
 /// The energy model chosen on the command line.
@@ -72,37 +85,25 @@ pub enum Model {
     ViennaRNA(ViennaRNA),
 }
 
-impl Model {
-    /// The energy terms of a structure (see `Fuzzyfold::energy_terms`).
-    pub fn energy_terms<T: RingDecomposition>(&self, sequence: &[Base], structure: &T
-    ) -> Result<Vec<(usize, String, i32)>, EnergyError> {
-        match self {
-            Model::Fuzzyfold(m) => m.energy_terms(sequence, structure),
-            Model::ViennaRNA(m) => m.energy_terms(sequence, structure),
-        }
-    }
+/// Log a unit of evaluation or the duplex initiation with its energy
+/// (`ff-eval -v`).
+pub fn log_term(term: &str, en: i32) {
+    info!("{:<41} {}", format!("{}:", colored_type(term)), format!("{:>6.2}", en as f64 / 100.).green());
 }
 
-/// Log the energy terms of a structure, indented by level (`ff-eval -v`).
-pub fn log_terms(terms: &[(usize, String, i32)]) {
-    for (level, term, en) in terms {
-        let en = format!("{:>6.2}", *en as f64 / 100.);
-        match level {
-            0 => info!("{:<41} {}", format!("{}:", colored_type(term)), en.green()),
-            _ => info!("{:w$}{:<x$} {}", "", colored_type(term), en, w = 2 * level + 2, x = 39 - 2 * level),
-        }
-    }
+/// Log a part of the energy of a unit (`ff-eval -vv`), before the unit.
+pub fn log_part(part: fmt::Arguments, en: i32) {
+    debug!("  {:<39} {:>6.2}", part.to_string(), en as f64 / 100.);
 }
 
-/// A loop or pseudoknot description with its type (the first word) in color.
+/// A term with its type (the first word) in color.
 fn colored_type(term: &str) -> String {
     let Some((word, rest)) = term.split_once(' ') else { return term.to_string() };
     let word = match word {
         "Hairpin" | "Interior" => word.cyan(),
         "Multibr." | "Exterior" | "Circular" => word.cyan().bold(),
         "Jxterior" => word.red().bold(),
-        "Pseudol." => word.magenta(),
-        "Pseudok." => word.magenta().bold(),
+        "PK" => word.magenta().bold(),
         _ => return term.to_string(),
     };
     format!("{word} {rest}")
@@ -114,10 +115,8 @@ impl EnergyModelArguments {
     /// structured circle, relative to the open chain.
     pub fn warn_circular(&self, sequence: &NucleotideVec) {
         if matches!(self.model, ModelChoice::Viennarna) && sequence.has_circular_strand() {
-            eprintln!("{} --model viennarna scores the open circle as 0 (as ViennaRNA 2.6), \
-                which is not the reference state of the structured circles. Their \
-                energies are relative to the open chain; use --model fuzzyfold.", 
-                "Warning:".yellow().bold());
+            eprintln!("{} --model viennarna scores the open circle as 0 (as ViennaRNA 2.6); \
+                better use --model fuzzyfold.", "Warning:".yellow().bold());
         }
     }
 
@@ -141,7 +140,8 @@ impl EnergyModelArguments {
                     }
                     return Ok(match self.model {
                         ModelChoice::Fuzzyfold => Model::Fuzzyfold(
-                            Fuzzyfold::from_andronescu_params(&RNA_ANDRONESCU_2007)),
+                            Fuzzyfold::from_andronescu_params(&RNA_ANDRONESCU_2007).with_h_type_model(!self.no_h_type)
+                                .with_assignment_sum(self.assignment_sum)),
                         ModelChoice::Viennarna => Model::ViennaRNA(
                             ViennaRNA::from_andronescu_params(&RNA_ANDRONESCU_2007)),
                     });
@@ -149,7 +149,9 @@ impl EnergyModelArguments {
             }
         };
         Ok(match self.model {
-            ModelChoice::Fuzzyfold => Model::Fuzzyfold(Fuzzyfold::from_thermo_params(thermo, self.celsius)),
+            ModelChoice::Fuzzyfold => Model::Fuzzyfold(
+                Fuzzyfold::from_thermo_params(thermo, self.celsius).with_h_type_model(!self.no_h_type)
+                    .with_assignment_sum(self.assignment_sum)),
             ModelChoice::Viennarna => Model::ViennaRNA(ViennaRNA::from_thermo_params(thermo, self.celsius)),
         })
     }
@@ -177,33 +179,40 @@ impl EnergyModel for Model {
         }
     }
 
-    fn energy_of_structure<T: RingDecomposition>(&self,
-        sequence: &[Base],
-        structure: &T
-    ) -> Result<i32, EnergyError> {
+    fn energy_of_loop(&self, sequence: &[Base], l: &Loop) -> Result<i32, EnergyError> {
         match self {
-            Model::Fuzzyfold(m) => m.energy_of_structure(sequence, structure),
-            Model::ViennaRNA(m) => m.energy_of_structure(sequence, structure),
+            Model::Fuzzyfold(m) => m.energy_of_loop(sequence, l),
+            Model::ViennaRNA(m) => m.energy_of_loop(sequence, l),
         }
     }
 
-    fn energy_of_pseudoknot(&self,
-        sequence: &[Base],
-        pseudoknot: &Pseudoknot
-    ) -> Result<i32, EnergyError> {
+    fn energy_of_pk_loops(&self, sequence: &[Base], p: &PkLoops) -> Result<i32, EnergyError> {
         match self {
-            Model::Fuzzyfold(m) => m.energy_of_pseudoknot(sequence, pseudoknot),
-            Model::ViennaRNA(m) => m.energy_of_pseudoknot(sequence, pseudoknot),
+            Model::Fuzzyfold(m) => m.energy_of_pk_loops(sequence, p),
+            Model::ViennaRNA(m) => m.energy_of_pk_loops(sequence, p),
         }
     }
 
-    fn energy_of_nested_loop(&self,
-        sequence: &[Base],
-        nested: &NestedLoop
-    ) -> Result<i32, EnergyError> {
+    fn energy_of_complex_initiations<T: LoopDecomposition>(&self, structure: &T) -> i32 {
         match self {
-            Model::Fuzzyfold(m) => m.energy_of_nested_loop(sequence, nested),
-            Model::ViennaRNA(m) => m.energy_of_nested_loop(sequence, nested),
+            Model::Fuzzyfold(m) => m.energy_of_complex_initiations(structure),
+            Model::ViennaRNA(m) => m.energy_of_complex_initiations(structure),
+        }
+    }
+}
+
+impl EnergyTerms for Model {
+    fn terms_of_loop(&self, sequence: &[Base], l: &Loop, note: &mut Note) -> Result<i32, EnergyError> {
+        match self {
+            Model::Fuzzyfold(m) => m.terms_of_loop(sequence, l, note),
+            Model::ViennaRNA(m) => m.terms_of_loop(sequence, l, note),
+        }
+    }
+
+    fn terms_of_pk_loops(&self, sequence: &[Base], p: &PkLoops, note: &mut Note) -> Result<i32, EnergyError> {
+        match self {
+            Model::Fuzzyfold(m) => m.terms_of_pk_loops(sequence, p, note),
+            Model::ViennaRNA(m) => m.terms_of_pk_loops(sequence, p, note),
         }
     }
 }

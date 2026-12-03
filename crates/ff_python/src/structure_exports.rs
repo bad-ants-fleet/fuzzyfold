@@ -5,7 +5,7 @@
 use pyo3::prelude::*;
 use pyo3::exceptions::PyValueError;
 
-use ff_structure::ClosedRegions;
+use ff_structure::closed_regions::ClosedRegions;
 use ff_structure::DotBracketVec;
 use ff_structure::MultiPairTable;
 use ff_structure::MultiStruct;

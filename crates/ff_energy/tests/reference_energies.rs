@@ -4,7 +4,7 @@
 //! `benchmarks/viennarna_energies.py` (`benches/data/*_viennarna.txt`).
 
 use ff_structure::MultiPairTable;
-use ff_energy::{EnergyModel, NucleotideVec, ViennaRNA};
+use ff_energy::{EnergyModel, EnergyTerms, LoopDecomposition, NucleotideVec, ViennaRNA};
 use ff_energy::parameters::{DNA_MATHEWS_2004, RNA_ANDRONESCU_2007, RNA_TURNER_2004};
 
 const SETS: [(&str, &str); 2] = [
@@ -40,4 +40,28 @@ fn energies_as_viennarna() {
         }
     }
     assert_eq!(tested, 200);
+}
+
+/// The parts of every loop (`EnergyTerms`) sum to its energy
+/// (`EnergyModel`), with each parameter set.
+#[test]
+fn parts_sum_to_loops() {
+    let turner = ViennaRNA::from_thermo_params(&RNA_TURNER_2004, 37.0);
+    let andronescu = ViennaRNA::from_andronescu_params(&RNA_ANDRONESCU_2007);
+    let mathews = ViennaRNA::from_thermo_params(&DNA_MATHEWS_2004, 37.0);
+    for (set, _) in SETS {
+        for record in set.lines().collect::<Vec<_>>().chunks(3) {
+            let (seq, db) = (record[1], record[2]);
+            let mpt = MultiPairTable::try_from(db).unwrap();
+            let rna = NucleotideVec::try_from_rna(seq).unwrap();
+            let dna = NucleotideVec::try_from_dna(&seq.replace('U', "T")).unwrap();
+            for (model, s) in [(&turner, &rna), (&andronescu, &rna), (&mathews, &dna)] {
+                for u in mpt.units() {
+                    let mut sum = 0;
+                    let e = model.terms_of_unit(s, &u, &mut |_, e| sum += e).unwrap();
+                    assert_eq!((sum, e), (e, model.energy_of_unit(s, &u).unwrap()), "{u}\n{seq}\n{db}");
+                }
+            }
+        }
+    }
 }

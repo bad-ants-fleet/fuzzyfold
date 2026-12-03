@@ -1,20 +1,26 @@
+use std::fmt;
 use pastey::paste;
 
 use crate::Base;
 use crate::PairTypeRNA;
 use crate::EnergyModel;
 use crate::EnergyError;
+use crate::EnergyTerms;
+use crate::LoopDecomposition;
+use crate::Note;
 use crate::parameters::*;
-use crate::Ring;
-use crate::RingDecomposition;
-use crate::Pseudoknot;
-use crate::Gap;
-use crate::NestedLoop;
+use crate::decomposition::PkLoops;
+use crate::decomposition::Gap;
+use crate::decomposition::Loop;
 
 /// The energy model of ViennaRNA 2.6 with its standard settings (dangles on
 /// both sides, special hairpins, `RNAeval -d2`), for any of the parameter
 /// sets in [`crate::parameters`]. Pseudoknots are not supported. Its loop
 /// energies are shared with [`crate::Fuzzyfold`] until the models diverge.
+///
+/// R. Lorenz, S. H. Bernhart, C. Hoener zu Siederdissen, H. Tafer,
+/// C. Flamm, P. F. Stadler and I. L. Hofacker (2011). ViennaRNA Package 2.0.
+/// Algorithms Mol. Biol. 6:26. <https://doi.org/10.1186/1748-7188-6-26>
 ///
 /// At temperatures other than 37 C, the rescaled parameters are rounded;
 /// ViennaRNA truncates them, so energies differ by a few tenths of a
@@ -252,36 +258,6 @@ impl ViennaRNA {
         }
     }
 
-    /// The energy of each loop of a structure: `(0, description, energy)`, 
-    /// in the order of the decomposition. They sum to the energy of the 
-    /// structure. (Level 0, as in [`crate::Fuzzyfold::energy_terms`].)
-    pub fn energy_terms<T: RingDecomposition>(&self, sequence: &[Base], structure: &T
-    ) -> Result<Vec<(usize, String, i32)>, EnergyError> {
-        let mut terms = Vec::new();
-        self.sum_of_rings(sequence, structure, &mut |r, e| terms.push((0, r.to_string(), e)))?;
-        Ok(terms)
-    }
-
-    /// The sum of the rings; each ring is also passed to `note`.
-    fn sum_of_rings<T: RingDecomposition, N: FnMut(&Ring, i32)>(
-        &self, sequence: &[Base], structure: &T, note: &mut N,
-    ) -> Result<i32, EnergyError> {
-        check_circular(sequence)?;
-        let mut total = Ok(0);
-        structure.for_each_ring(|r| {
-            let Ok(sum) = total else { return };
-            let en = match r {
-                Ring::Loop(l) => self.energy_of_nested_loop(sequence, l),
-                Ring::Pseudoknot(pk) => self.energy_of_pseudoknot(sequence, pk),
-            };
-            total = en.map(|en| {
-                note(r, en);
-                sum + en
-            });
-        });
-        total
-    }
-
     fn hairpin_bonus(&self, seq: &[Base]) -> Option<i32> {
         let table = match seq.len() {
             5 => &self.triloops,
@@ -311,12 +287,15 @@ impl ViennaRNA {
         })
     }
 
-    pub(super) fn hairpin(&self, seq: &[Base]) -> Result<i32, EnergyError> {
+    /// A hairpin from its closing pair to its closing pair; its parts to
+    /// `note`.
+    pub(super) fn hairpin<N: FnMut(fmt::Arguments, i32) + ?Sized>(&self, seq: &[Base], note: &mut N) -> Result<i32, EnergyError> {
         let n = seq.len() - 2;
-        let mut en = self.hairpin_initiation(n)?;
+        let init = self.hairpin_initiation(n)?;
 
         // Special hairpin energies
         if let Some(en) = self.hairpin_bonus(seq) {
+            note(format_args!("special hairpin"), en);
             return Ok(en);
         }
 
@@ -326,22 +305,29 @@ impl ViennaRNA {
         }
 
         let closing_pair = PairTypeRNA::from((seq[0], *seq.last().unwrap()));
+        note(format_args!("hairpin initiation {n}"), init);
 
         if n == 3 {
-            en += self.closing_penalty[closing_pair as usize];
+            note(format_args!("terminal penalty {closing_pair}"), self.closing_penalty[closing_pair as usize]);
+            Ok(init + self.closing_penalty[closing_pair as usize])
         } else if n > 3 {
-            en += self.mismatch_hairpin
+            let mismatch = self.mismatch_hairpin
                 [fb_closing as usize]
                 [seq[1].canonical_rna_index()]
                 [seq[n].canonical_rna_index()]
                 + self.closing_penalty[closing_pair as usize]
                 - self.closing_penalty[fb_closing as usize];
+            note(format_args!("terminal mismatch {closing_pair} {}{}", seq[1], seq[n]), mismatch);
+            Ok(init + mismatch)
+        } else {
+            Ok(init)
         }
-
-        Ok(en)
     }
 
-    pub(super) fn interior(&self, fwdseq: &[Base], revseq: &[Base]) -> Result<i32, EnergyError> {
+    /// An interior loop (a stack, a bulge) from its two segments; its parts
+    /// to `note`.
+    pub(super) fn interior<N: FnMut(fmt::Arguments, i32) + ?Sized>(&self, fwdseq: &[Base], revseq: &[Base], note: &mut N
+    ) -> Result<i32, EnergyError> {
         let fb_outer = PairTypeRNA::from_fallback((*fwdseq.first().unwrap(), *revseq.last().unwrap()));
         let fb_inner = PairTypeRNA::from_fallback((*revseq.first().unwrap(), *fwdseq.last().unwrap()));
         if !fb_outer.can_pair() || !fb_inner.can_pair() {
@@ -352,108 +338,75 @@ impl ViennaRNA {
         let inner = PairTypeRNA::from((*revseq.first().unwrap(), *fwdseq.last().unwrap()));
         let pg1 = self.closing_penalty[outer as usize] -  self.closing_penalty[fb_outer as usize];
         let pg2 = self.closing_penalty[inner as usize] -  self.closing_penalty[fb_inner as usize];
-
-        
+        let stack = || self.stack[outer as usize][inner as usize].ok_or(EnergyError::UnsupportedStacking { outer, inner });
+        // The initiation of n unpaired bases: the table up to 30, extrapolated with lxc beyond.
+        let initiation = |table: &[i32], n: usize| if n <= 30 {
+            table[n]
+        } else {
+            table[30] + (self.lxc * ((n as f64) / 30.).ln()) as i32
+        };
+        // The two mismatches of a generic interior loop, from one table.
+        let mismatches = |table: &MismatchParams| {
+            table[fb_outer as usize][fwdseq[1].canonical_rna_index()][revseq[revseq.len() - 2].canonical_rna_index()]
+            + table[fb_inner as usize][revseq[1].canonical_rna_index()][fwdseq[fwdseq.len() - 2].canonical_rna_index()]
+            + pg1 + pg2
+        };
+        let mut part = |name: fmt::Arguments, e: i32| {
+            note(name, e);
+            e
+        };
         let res = match (fwdseq.len(), revseq.len()) {
-            (2, 2) => {
-                self.stack[outer as usize][inner as usize]
-                    .ok_or(EnergyError::UnsupportedStacking { outer, inner })?
-            },
+            (2, 2) => part(format_args!("stack {outer} {inner}"), stack()?),
             (3, 2) | (2, 3) => { //NOTE: SpecialC if C adjacent to paired C missing!
-                self.bulge[1] + 
-                    self.stack[outer as usize][inner as usize]
-                    .ok_or(EnergyError::UnsupportedStacking { outer, inner })?
+                part(format_args!("bulge initiation 1"), self.bulge[1])
+                    + part(format_args!("stack {outer} {inner}"), stack()?)
             },
-            (3, 3) => 
+            (3, 3) => part(format_args!("interior 1x1 {outer} {inner}"),
                 self.int11[fb_outer as usize][fb_inner as usize]
                 [fwdseq[1].canonical_rna_index()]
-                [revseq[1].canonical_rna_index()] + pg1 + pg2,
-            (3, 4) => 
+                [revseq[1].canonical_rna_index()] + pg1 + pg2),
+            (3, 4) => part(format_args!("interior 1x2 {outer} {inner}"),
                 self.int21
                 [fb_outer as usize][fb_inner as usize]
                 [fwdseq[1].canonical_rna_index()]
                 [revseq[1].canonical_rna_index()]
-                [revseq[2].canonical_rna_index()] + pg1 + pg2,
-            (4, 3) => 
+                [revseq[2].canonical_rna_index()] + pg1 + pg2),
+            (4, 3) => part(format_args!("interior 2x1 {outer} {inner}"),
                 self.int21
                 [fb_inner as usize][fb_outer as usize]
                 [revseq[1].canonical_rna_index()]
                 [fwdseq[1].canonical_rna_index()]
-                [fwdseq[2].canonical_rna_index()] + pg1 + pg2,
-            (4, 4) => 
+                [fwdseq[2].canonical_rna_index()] + pg1 + pg2),
+            (4, 4) => part(format_args!("interior 2x2 {outer} {inner}"),
                 self.int22
                 [fb_outer as usize][fb_inner as usize]
                 [fwdseq[1].canonical_rna_index()]
                 [fwdseq[2].canonical_rna_index()]
                 [revseq[1].canonical_rna_index()]
-                [revseq[2].canonical_rna_index()] + pg1 + pg2,
+                [revseq[2].canonical_rna_index()] + pg1 + pg2),
             (l, 2) | (2, l) => { // General Bulge case
                 let n = l - 2;
                 let ru_pg1 = self.closing_penalty[fb_outer as usize];
                 let ru_pg2 = self.closing_penalty[fb_inner as usize];
-                if n <= 30 {
-                    self.bulge[n] + ru_pg1 + ru_pg2 + pg1 + pg2
-                } else {
-                    self.bulge[30] + ru_pg1 + ru_pg2 + pg1 + pg2
-                    + (self.lxc * ((n as f64) / 30.).ln()) as i32
-                }
+                part(format_args!("bulge initiation {n}"), initiation(&self.bulge, n))
+                    + part(format_args!("terminal penalties {outer} {inner}"), ru_pg1 + ru_pg2 + pg1 + pg2)
             },
             (l, 3) | (3, l) => { // 1-n interior looop
-                let mut en = 
-                    self.mismatch_interior_1n
-                    [fb_outer as usize]
-                    [fwdseq[1].canonical_rna_index()]
-                    [revseq[revseq.len() - 2].canonical_rna_index()] +
-                    self.mismatch_interior_1n
-                    [fb_inner as usize]
-                    [revseq[1].canonical_rna_index()]
-                    [fwdseq[fwdseq.len() - 2].canonical_rna_index()] + pg1 + pg2;
-
-                en += self.ninio_max.min(
-                    (l - 3) as i32 * self.ninio);
-
-                let n = l - 1; 
-                if n <= 30 {
-                    en + self.interior[n]
-                } else {
-                    en + self.interior[30]
-                       + (self.lxc * ((n as f64) / 30.).ln()) as i32
-                }
+                part(format_args!("terminal mismatches 1xn"), mismatches(&self.mismatch_interior_1n))
+                    + part(format_args!("asymmetry {}", l - 3), self.ninio_max.min((l - 3) as i32 * self.ninio))
+                    + part(format_args!("interior initiation {}", l - 1), initiation(&self.interior, l - 1))
             }
             (5, 4) | (4, 5) => { // 2-3 interior looop
-                let mut en = 
-                    self.mismatch_interior_23
-                    [fb_outer as usize]
-                    [fwdseq[1].canonical_rna_index()]
-                    [revseq[revseq.len() - 2].canonical_rna_index()] +
-                    self.mismatch_interior_23
-                    [fb_inner as usize]
-                    [revseq[1].canonical_rna_index()]
-                    [fwdseq[fwdseq.len() - 2].canonical_rna_index()] + pg1 + pg2;
-                en += self.ninio;
-                en += self.interior[5];
-                en
+                part(format_args!("terminal mismatches 2x3"), mismatches(&self.mismatch_interior_23))
+                    + part(format_args!("asymmetry 1"), self.ninio)
+                    + part(format_args!("interior initiation 5"), self.interior[5])
             }
-            (lfwd, lrev) => { 
-                let mut en = self.mismatch_interior
-                    [fb_outer as usize]
-                    [fwdseq[1].canonical_rna_index()]
-                    [revseq[lrev - 2].canonical_rna_index()] +
-                    self.mismatch_interior
-                    [fb_inner as usize]
-                    [revseq[1].canonical_rna_index()]
-                    [fwdseq[lfwd - 2].canonical_rna_index()] + pg1 + pg2;
-
+            (lfwd, lrev) => {
                 let asy = (lfwd as isize - lrev as isize).abs() as i32;
-                en += self.ninio_max.min(asy * self.ninio);
- 
-                let n = lfwd + lrev - 4; 
-                if n <= 30 {
-                    en + self.interior[n]
-                } else {
-                    en + self.interior[30]
-                       + (self.lxc * ((n as f64) / 30.).ln()) as i32
-                }
+                let n = lfwd + lrev - 4;
+                part(format_args!("terminal mismatches"), mismatches(&self.mismatch_interior))
+                    + part(format_args!("asymmetry {asy}"), self.ninio_max.min(asy * self.ninio))
+                    + part(format_args!("interior initiation {n}"), initiation(&self.interior, n))
             }
         };
         Ok(res)
@@ -462,7 +415,8 @@ impl ViennaRNA {
     /// Multiloop energy from the segments between its helix ends, in loop
     /// order: the first segment starts and the last segment ends with the
     /// closing pair.
-    pub(super) fn multibranch<S: AsRef<[Base]>>(&self, segments: impl IntoIterator<Item = S>
+    pub(super) fn multibranch<S: AsRef<[Base]>, N: FnMut(fmt::Arguments, i32) + ?Sized>(&self,
+        segments: impl IntoIterator<Item = S>, note: &mut N,
     ) -> Result<i32, EnergyError> {
         let mut segments = segments.into_iter();
         let first = segments.next().expect("A multiloop has segments.");
@@ -470,7 +424,7 @@ impl ViennaRNA {
         let mut last: Option<S> = None;
         for s in segments {
             let a = last.as_ref().map_or(first.as_ref(), |l| l.as_ref());
-            en += self.loop_helix_end(a, s.as_ref(), &self.mismatch_multi)?;
+            en += self.loop_helix_end(a, s.as_ref(), &self.mismatch_multi, note)?;
             (n, m) = (n + 1, m + s.as_ref().len() - 2);
             last = Some(s);
         }
@@ -479,18 +433,22 @@ impl ViennaRNA {
         if !PairTypeRNA::from((first.as_ref()[0], *last.last().unwrap())).can_pair() {
             return Err(EnergyError::InvalidClosingPair);
         }
-        en += self.loop_helix_end(last, first.as_ref(), &self.mismatch_multi)?;
+        en += self.loop_helix_end(last, first.as_ref(), &self.mismatch_multi, note)?;
+        note(format_args!("multiloop closing"), self.ml_closing);
+        note(format_args!("multiloop branches x {n}"), self.ml_intern * n as i32);
+        note(format_args!("multiloop unpaired x {m}"), self.ml_base * m as i32);
         Ok(en + self.ml_base * m as i32 + self.ml_closing + self.ml_intern * n as i32)
     }
 
     /// Exterior loop energy from the segments between its helix ends.
-    pub(super) fn exterior<S: AsRef<[Base]>>(&self, segments: impl IntoIterator<Item = S>
+    pub(super) fn exterior<S: AsRef<[Base]>, N: FnMut(fmt::Arguments, i32) + ?Sized>(&self,
+        segments: impl IntoIterator<Item = S>, note: &mut N,
     ) -> Result<i32, EnergyError> {
         let mut en = 0;
         let mut last: Option<S> = None;
         for s in segments {
             if let Some(a) = &last {
-                en += self.loop_helix_end(a.as_ref(), s.as_ref(), &self.mismatch_exterior)?;
+                en += self.loop_helix_end(a.as_ref(), s.as_ref(), &self.mismatch_exterior, note)?;
             }
             last = Some(s);
         }
@@ -500,25 +458,47 @@ impl ViennaRNA {
     /// The helix end between two consecutive segments of a loop: the last
     /// base of `a` and the first of `b`, flanked by their neighbors in the
     /// loop (none at a strand end).
-    fn loop_helix_end(&self, a: &[Base], b: &[Base], mismatch: &MismatchParams) -> Result<i32, EnergyError> {
+    fn loop_helix_end<N: FnMut(fmt::Arguments, i32) + ?Sized>(&self, a: &[Base], b: &[Base], mismatch: &MismatchParams, note: &mut N,
+    ) -> Result<i32, EnergyError> {
         let d5 = a.len().checked_sub(2).map(|d| a[d]);
-        self.helix_end((*a.last().unwrap(), b[0]), d5, b.get(1).copied(), mismatch)
+        self.helix_end((*a.last().unwrap(), b[0]), d5, b.get(1).copied(), mismatch, note)
     }
 
     /// Terminal penalty plus mismatch or dangle energy of a helix end, as seen
     /// from the loop: `(p5, p3)` are the bases of the pair in loop order, `d5`
-    /// and `d3` its neighbors in the loop.
-    pub(super) fn helix_end(&self, 
-        (p5, p3): (Base, Base), 
-        d5: Option<Base>, 
-        d3: Option<Base>, 
+    /// and `d3` its neighbors in the loop. Its parts to `note`: the terminal
+    /// penalty where it applies (AU, GU), the mismatch or dangle where there
+    /// are neighbors.
+    pub(super) fn helix_end<N: FnMut(fmt::Arguments, i32) + ?Sized>(&self,
+        (p5, p3): (Base, Base),
+        d5: Option<Base>,
+        d3: Option<Base>,
         mismatch: &MismatchParams,
+        note: &mut N,
     ) -> Result<i32, EnergyError> {
         let pair = PairTypeRNA::from((p5, p3));
         if !pair.can_pair() {
             return Err(EnergyError::InvalidClosingPair);
         }
-        Ok(self.closing_penalty[pair as usize] + self.dangles((p5, p3), d5, d3, mismatch))
+        let penalty = self.closing_penalty[pair as usize];
+        if penalty != 0 {
+            note(format_args!("terminal penalty {pair}"), penalty);
+        }
+        let dangles = self.dangles((p5, p3), d5, d3, mismatch);
+        match (d5, d3) {
+            (Some(b5), Some(b3)) => note(format_args!("terminal mismatch {pair} {b5}{b3}"), dangles),
+            (Some(b5), None) => note(format_args!("dangle 5' {pair} {b5}"), dangles),
+            (None, Some(b3)) => note(format_args!("dangle 3' {pair} {b3}"), dangles),
+            (None, None) => (),
+        }
+        Ok(penalty + dangles)
+    }
+
+    /// The stack of the pair (i, j) on the pair (p, q) next to it: p follows
+    /// i on one strand, as in a helix.
+    pub(super) fn stack(&self, (i, j): (Base, Base), (p, q): (Base, Base)) -> Result<i32, EnergyError> {
+        let (outer, inner) = (PairTypeRNA::from((i, j)), PairTypeRNA::from((q, p)));
+        self.stack[outer as usize][inner as usize].ok_or(EnergyError::UnsupportedStacking { outer, inner })
     }
 
     /// Mismatch or dangle energy of a helix end, without the terminal penalty.
@@ -544,6 +524,18 @@ impl ViennaRNA {
     }
 }
 
+/// A loop that passes a wrap, in the ViennaRNA model: the loop through the
+/// wrap, or an open loop that passes it (a circle joined to its strand).
+/// Only on a circular strand alone (see `check_circular`).
+fn check_wrap(sequence: &[Base], l: &Loop) -> Result<(), EnergyError> {
+    let wrap = match l.gap() {
+        Gap::Wrap { .. } => true,
+        Gap::Open { .. } => l.segments(sequence).any(|s| s.contains(&Base::SW)),
+        Gap::None => false,
+    };
+    if wrap { check_circular(sequence) } else { Ok(()) }
+}
+
 /// Circular strands are evaluated alone: one strand, closed by the strand
 /// wrap at its end. Anything else with a strand wrap is not supported in
 /// ViennaRNA (as RNAeval -c).
@@ -567,49 +559,57 @@ impl EnergyModel for ViennaRNA {
 
     fn min_hairpin_size(&self) -> usize { self.min_hp_size }
 
-    fn energy_of_structure<T: RingDecomposition>(&self, 
-        sequence: &[Base], 
-        structure: &T
-    ) -> Result<i32, EnergyError> {
-        self.sum_of_rings(sequence, structure, &mut |_, _| ())
+    fn energy_of_loop(&self, sequence: &[Base], l: &Loop) -> Result<i32, EnergyError> {
+        check_wrap(sequence, l)?;
+        self.loop_energy(sequence, l, &mut |_, _| ())
     }
 
-    fn energy_of_pseudoknot(&self, _sequence: &[Base], _pseudoknot: &Pseudoknot
-    ) -> Result<i32, EnergyError> {
+    fn energy_of_pk_loops(&self, _sequence: &[Base], _p: &PkLoops) -> Result<i32, EnergyError> {
         Err(EnergyError::UnsupportedPseudoknot)
     }
 
-    fn energy_of_nested_loop(&self, sequence: &[Base], nested: &NestedLoop
-    ) -> Result<i32, EnergyError> {
-        let en = self.nested_loop(sequence, nested)?;
-        // Joins two strands: the 5' end after the 3' end.
-        match nested.gap() {
-            Gap::Open { five, three } if five > three => Ok(en + self.duplex_init),
-            _ => Ok(en),
-        }
+    fn energy_of_complex_initiations<T: LoopDecomposition>(&self, structure: &T) -> i32 {
+        self.duplex_init * structure.complex_initiations() as i32
+    }
+}
+
+impl EnergyTerms for ViennaRNA {
+    fn terms_of_loop(&self, sequence: &[Base], l: &Loop, note: &mut Note) -> Result<i32, EnergyError> {
+        check_wrap(sequence, l)?;
+        self.loop_energy(sequence, l, note)
+    }
+
+    fn terms_of_pk_loops(&self, _sequence: &[Base], _p: &PkLoops, _note: &mut Note) -> Result<i32, EnergyError> {
+        Err(EnergyError::UnsupportedPseudoknot)
     }
 }
 
 impl ViennaRNA {
-    /// The energy of a loop, without the duplex initiation of a loop
-    /// that joins two strands.
-    pub(super) fn nested_loop(&self, sequence: &[Base], nested: &NestedLoop
+    /// The energy of a loop, its parts to `note`. Without the duplex
+    /// initiation of a loop that joins two strands: it is a term of the
+    /// complexes (see `EnergyModel::energy_of_complex_initiations`). The
+    /// rules of ViennaRNA, also for Fuzzyfold, which allows circles with
+    /// other strands (see `check_wrap` for the ViennaRNA model).
+    pub(super) fn loop_energy<N: FnMut(fmt::Arguments, i32) + ?Sized>(&self,
+        sequence: &[Base], l: &Loop, note: &mut N,
     ) -> Result<i32, EnergyError> {
-        let pairs = nested.pairs();
-        match nested.gap() {
+        let pairs = l.pairs();
+        match l.gap() {
             // Stacks and hairpins without building segments.
             Gap::None => match pairs {
-                [(j, i)] => self.hairpin(&sequence[*i..=*j]),
-                [(p, q), (j, i)] => self.interior(&sequence[*i..=*p], &sequence[*q..=*j]),
-                _ => self.multibranch(nested.segments(sequence)),
+                [(j, i)] => self.hairpin(&sequence[*i..=*j], note),
+                [(p, q), (j, i)] => self.interior(&sequence[*i..=*p], &sequence[*q..=*j], note),
+                _ => self.multibranch(l.segments(sequence), note),
             },
-            Gap::Open { .. } => self.exterior(nested.segments(sequence)),
+            Gap::Open { .. } => self.exterior(l.segments(sequence), note),
             Gap::Wrap { .. } if pairs.is_empty() => Ok(0), // The open circle.
-            Gap::Wrap { .. } => match nested.segments(sequence).collect::<Vec<_>>().as_slice() {
-                [hairpin] => self.hairpin(hairpin),
-                [left, right] => self.interior(left, right),
-                segments => self.multibranch(segments),
-            },
+            Gap::Wrap { .. } => {
+                match l.segments(sequence).collect::<Vec<_>>().as_slice() {
+                    [hairpin] => self.hairpin(hairpin, note),
+                    [left, right] => self.interior(left, right, note),
+                    segments => self.multibranch(segments, note),
+                }
+            }
         }
     }
 }
@@ -625,7 +625,7 @@ mod tests {
         ($model:expr, $seq:expr, $val:expr) => {
             assert_eq!(
                 $model
-                .hairpin(&NucleotideVec::try_from_rna($seq).unwrap())
+                .hairpin(&NucleotideVec::try_from_rna($seq).unwrap(), &mut |_, _| ())
                 .unwrap(),
                 $val
             );
@@ -637,7 +637,7 @@ mod tests {
             assert_eq!(
                 $model
                 .interior(&NucleotideVec::try_from($seq1).unwrap(),
-                          &NucleotideVec::try_from($seq2).unwrap())
+                          &NucleotideVec::try_from($seq2).unwrap(), &mut |_, _| ())
                 .unwrap(),
                 $val
             );
@@ -780,12 +780,12 @@ mod tests {
         let seg1 = &NucleotideVec::try_from("GAAC").unwrap();
         let seg2 = &NucleotideVec::try_from("GAC").unwrap();
         let seg3 = &NucleotideVec::try_from("GAAAC").unwrap();
-        let energy = model.multibranch([&seg1[..], &seg2[..], &seg3[..]]).unwrap();
+        let energy = model.multibranch([&seg1[..], &seg2[..], &seg3[..]], &mut |_, _| ()).unwrap();
         assert_eq!(energy, 330);
         let seg1 = &NucleotideVec::try_from("GAAC").unwrap();
         let seg2 = &NucleotideVec::try_from("GAC").unwrap();
         let seg3 = &NucleotideVec::try_from("GAAAAAAAAAAAAAAAAAAC").unwrap();
-        let energy = model.multibranch([&seg1[..], &seg2[..], &seg3[..]]).unwrap();
+        let energy = model.multibranch([&seg1[..], &seg2[..], &seg3[..]], &mut |_, _| ()).unwrap();
         assert_eq!(energy, 330);
     }
 
@@ -795,22 +795,22 @@ mod tests {
 
         let seg1 = &NucleotideVec::try_from("AUG").unwrap();
         let seg2 = &NucleotideVec::try_from("CUG").unwrap();
-        let energy = model.exterior([&seg1[..], &seg2[..]]).unwrap();
+        let energy = model.exterior([&seg1[..], &seg2[..]], &mut |_, _| ()).unwrap();
         assert_eq!(energy, -120);
 
         let seg1 = &NucleotideVec::try_from("UG").unwrap();
         let seg2 = &NucleotideVec::try_from("CU").unwrap();
-        let energy = model.exterior([&seg1[..], &seg2[..]]).unwrap();
+        let energy = model.exterior([&seg1[..], &seg2[..]], &mut |_, _| ()).unwrap();
         assert_eq!(energy, -120); 
 
         let seg1 = &NucleotideVec::try_from("G").unwrap();
         let seg2 = &NucleotideVec::try_from("CU").unwrap();
-        let energy = model.exterior([&seg1[..], &seg2[..]]).unwrap();
+        let energy = model.exterior([&seg1[..], &seg2[..]], &mut |_, _| ()).unwrap();
         assert_eq!(energy, -120);
  
         let seg1 = &NucleotideVec::try_from("UG").unwrap();
         let seg2 = &NucleotideVec::try_from("C").unwrap();
-        let energy = model.exterior([&seg1[..], &seg2[..]]).unwrap();
+        let energy = model.exterior([&seg1[..], &seg2[..]], &mut |_, _| ()).unwrap();
         assert_eq!(energy, 0); 
     }
 
@@ -821,31 +821,31 @@ mod tests {
         let seg1 = &NucleotideVec::try_from("AUG").unwrap();
         let seg2 = &NucleotideVec::try_from("CUG").unwrap();
         let seg3 = &NucleotideVec::try_from("CUG").unwrap();
-        let energy = model.exterior([&seg1[..], &seg2[..], &seg3[..]]).unwrap();
+        let energy = model.exterior([&seg1[..], &seg2[..], &seg3[..]], &mut |_, _| ()).unwrap();
         assert_eq!(energy, -240);
 
         let seg1 = &NucleotideVec::try_from("AUG").unwrap();
         let seg2 = &NucleotideVec::try_from("CUUG").unwrap();
         let seg3 = &NucleotideVec::try_from("CUG").unwrap();
-        let energy = model.exterior([&seg1[..], &seg2[..], &seg3[..]]).unwrap();
+        let energy = model.exterior([&seg1[..], &seg2[..], &seg3[..]], &mut |_, _| ()).unwrap();
         assert_eq!(energy, -240);
 
         let seg1 = &NucleotideVec::try_from("AUG").unwrap();
         let seg2 = &NucleotideVec::try_from("CUUG").unwrap();
         let seg3 = &NucleotideVec::try_from("C").unwrap();
-        let energy = model.exterior([&seg1[..], &seg2[..], &seg3[..]]).unwrap();
+        let energy = model.exterior([&seg1[..], &seg2[..], &seg3[..]], &mut |_, _| ()).unwrap();
         assert_eq!(energy, -120);
 
         let seg1 = &NucleotideVec::try_from("AUG").unwrap();
         let seg2 = &NucleotideVec::try_from("CG").unwrap();
         let seg3 = &NucleotideVec::try_from("CU").unwrap();
-        let energy = model.exterior([&seg1[..], &seg2[..], &seg3[..]]).unwrap();
+        let energy = model.exterior([&seg1[..], &seg2[..], &seg3[..]], &mut |_, _| ()).unwrap();
         assert_eq!(energy, -290);
 
         let seg1 = &NucleotideVec::try_from("ACA").unwrap();
         let seg2 = &NucleotideVec::try_from("UGG").unwrap();
         let seg3 = &NucleotideVec::try_from("CUG").unwrap();
-        let energy = model.exterior([&seg1[..], &seg2[..], &seg3[..]]).unwrap();
+        let energy = model.exterior([&seg1[..], &seg2[..], &seg3[..]], &mut |_, _| ()).unwrap();
         assert_eq!(energy, -130);
     }
 
@@ -857,14 +857,14 @@ mod tests {
         let seg2 = &NucleotideVec::try_from("CUG").unwrap();
         let seg3 = &NucleotideVec::try_from("CUG").unwrap();
         let seg4 = &NucleotideVec::try_from("CUG").unwrap();
-        let energy = model.exterior([&seg1[..], &seg2[..], &seg3[..], &seg4[..]]).unwrap();
+        let energy = model.exterior([&seg1[..], &seg2[..], &seg3[..], &seg4[..]], &mut |_, _| ()).unwrap();
         assert_eq!(energy, -360);
 
         let seg1 = &NucleotideVec::try_from("AUG").unwrap();
         let seg2 = &NucleotideVec::try_from("CUG").unwrap();
         let seg3 = &NucleotideVec::try_from("UUG").unwrap();
         let seg4 = &NucleotideVec::try_from("CUG").unwrap();
-        let energy = model.exterior([&seg1[..], &seg2[..], &seg3[..], &seg4[..]]).unwrap();
+        let energy = model.exterior([&seg1[..], &seg2[..], &seg3[..], &seg4[..]], &mut |_, _| ()).unwrap();
         assert_eq!(energy, -240);
     }
 
@@ -1005,7 +1005,7 @@ mod tests {
         let seq = NucleotideVec::try_from_rna("GCGAUUUCUGACCGCUUUUUUGUCAG").unwrap();
         let pk = MultiPairTable::try_from("[[[....(((((]]]......)))))").unwrap();
         assert!(matches!(vrna.energy_of_structure(&seq, &pk), Err(EnergyError::UnsupportedPseudoknot)));
-        assert!(matches!(vrna.energy_terms(&seq, &pk), Err(EnergyError::UnsupportedPseudoknot)));
+        assert!(matches!(crate::energy_terms(&vrna, &seq, &pk), Err(EnergyError::UnsupportedPseudoknot)));
 
         // Without pseudoknots, both models agree on the same parameters.
         let nested = MultiPairTable::try_from(".......(((((.........)))))").unwrap();

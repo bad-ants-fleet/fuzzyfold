@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use ff_energy::Base;
 use ff_energy::EnergyModel;
-use ff_energy::Gap;
+use ff_energy::decomposition::Gap;
 use ff_energy::NucleotideVec;
 use ff_structure::DotBracketVec;
 use ff_structure::MultiPairTable;

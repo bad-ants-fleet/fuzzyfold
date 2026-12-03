@@ -119,3 +119,25 @@ fn circles_with_linear_strands() {
     }
     assert!(joined > tested / 2, "{joined} of {tested} with strands joined");
 }
+
+#[test]
+fn stem_closed_into_a_ring() {
+    // Two circles joined by one stem (A 5..9 with B 14, 13, 12, 1, 0, a
+    // bulge 2..11 on B): its strands close through the circles, so it has
+    // no ends. Every cut of both circles, in both orders, has one energy.
+    let a: Vec<char> = "AAAAAGGGGG".chars().collect();
+    let b: Vec<char> = "CCAAAAAAAAAACCC".chars().collect();
+    let pairs = vec![((0, 5), (1, 14)), ((0, 6), (1, 13)), ((0, 7), (1, 12)), ((0, 8), (1, 1)), ((0, 9), (1, 0))];
+    let complex = Complex { strands: vec![a, b], circular: vec![true, true], pairs };
+    let model = Fuzzyfold::default();
+    let mut energies = Vec::new();
+    for order in permutations(2) {
+        for ca in 0..10 {
+            for cb in 0..15 {
+                let (seq, mpt) = complex.drawing(&order, &[ca, cb]);
+                energies.push(model.energy_of_structure(&NucleotideVec::try_from_rna(&seq).unwrap(), &mpt).unwrap());
+            }
+        }
+    }
+    assert!(energies.iter().all(|&e| e == energies[0]), "{energies:?}");
+}

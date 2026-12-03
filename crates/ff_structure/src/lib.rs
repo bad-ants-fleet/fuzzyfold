@@ -1,5 +1,5 @@
-//! Nucleic acid secondary structures: dot-bracket notation, pair tables,
-//! and the closed regions of pseudoknotted structures.
+//! Nucleic acid secondary structures: dot-bracket notation and pair tables,
+//! with pseudoknots and several strands, linear or circular.
 //!
 //! # Representations
 //!
@@ -31,12 +31,13 @@
 //! different levels may cross.
 //!
 //! `^` is a strand wrap: the strand before it is circular, as in
-//! `(((...)))^`. `ff_energy` evaluates circular strands, also together with
+//! `.(((...)))..^`. `ff_energy` evaluates circular strands, also together with
 //! other strands and with pseudoknots; `ff_kinetics` simulates a circular
 //! strand alone.
 //!
-//! Every strand has at least one position, so `+` and `^` must follow one,
-//! and a structure does not end with `+`.
+//! A structure cannot end with `+`, as this is the implicit default. Every
+//! strand has to have at least one nucleotide, so empty structures, e.g. `+`
+//! followed by `^`, are not permitted.
 //!
 //! Writing a structure from a pair table assigns the levels again, from
 //! `(` upward, so a structure may come back with other brackets than it
@@ -44,20 +45,9 @@
 //!
 //! # Pseudoknot analysis
 //!
-//! [`MultiPairTable::is_nested`] tells whether pairs cross. [`ClosedRegions`]
-//! partitions a [`MultiPairTable`] into closed regions: nested regions,
-//! closed by a pair, and pseudoknotted regions, made of bands; the density
-//! counts the bands that span a common position.
-//!
-//! ```
-//! use ff_structure::{ClosedRegions, MultiPairTable};
-//!
-//! let mpt = MultiPairTable::try_from("((..[[..))..]]").unwrap();
-//! assert!(!mpt.is_nested());
-//! let regions = ClosedRegions::from(&mpt);
-//! assert_eq!(regions.iter().filter(|r| !r.nested).count(), 1);
-//! assert_eq!(regions.density(), 2);
-//! ```
+//! [`MultiPairTable::is_nested`] tells whether pairs cross. The module
+//! [`closed_regions`] has the closed regions, bands and pseudoknot density
+//! of a structure (Rastegari & Condon, 2007).
 //!
 //! # Errors
 //!
@@ -67,12 +57,11 @@
 mod error;
 mod dotbracket;
 mod multi_pair_table;
-mod closed_regions;
+pub mod closed_regions;
 
 pub use error::*;
 pub use dotbracket::*;
 pub use multi_pair_table::*;
-pub use closed_regions::*;
 
 /// The example of the README, tested with the doctests.
 #[cfg(doctest)]

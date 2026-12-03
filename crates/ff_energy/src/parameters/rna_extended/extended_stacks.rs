@@ -48,8 +48,8 @@
 //! - `[IU][AP]` = `[IU][AU]`
 //! 
 //! 
-use crate::parameters::tables::ExtendedStackParams;
-use crate::parameters::tables::E;
+use crate::parameters::nn_parameterset::ExtendedStackParams;
+use crate::parameters::nn_parameterset::E;
 
 pub static STACKPARAMS_EN37: [[i32; E]; E] = [
     /* [cl] [ri]:  AU     UA     CG     GC     GU     UG     AP     PA     IU     UI     CI     IC*/

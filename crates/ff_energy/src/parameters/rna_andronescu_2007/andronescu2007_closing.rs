@@ -1,4 +1,4 @@
-use crate::parameters::tables::ClosingParams;
+use crate::parameters::nn_parameterset::ClosingParams;
 
 // AP, PA, IU, UI, CI, IC parameters are dummy parameters
 

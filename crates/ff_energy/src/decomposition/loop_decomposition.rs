@@ -1,69 +1,108 @@
-//! The ring decomposition: loops nested along the backbone. From a paired
-//! base, the walk continues after its partner. Without crossing pairs, the
-//! loops are found pair by pair, between its two bases (`loops_closed_by`);
-//! with crossing pairs, all loops are nested, and pseudoknots are the loops
-//! on cycles of the loop graph (see `pseudoknots.rs`).
+//! The loop decomposition: loops traced along the backbone, as units of
+//! evaluation. From a paired base, the walk continues after its partner.
+//! Without crossing pairs, the loops are found pair by pair, between its two
+//! bases (`loops_closed_by`); with crossing pairs, all loops are traced in
+//! the loop graph (see `loop_graph.rs`), and the loops on its cycles form
+//! pseudoknots (`trace_pk_loops`, see `pseudoknots.rs`).
 
 use std::fmt;
+use std::mem::take;
 
 use ff_structure::MultiPairTable;
 use ff_structure::MultiStruct;
 
-use crate::Pseudoknot;
-use crate::Gap;
-use crate::NestedLoop;
-use std::mem::take;
+use crate::decomposition::Gap;
+use crate::decomposition::Loop;
+use crate::decomposition::Pairs;
+use crate::decomposition::disjoint_sets::DisjointSets;
+use crate::decomposition::pseudoknots::*;
 
-use super::nested_loops::Pairs;
-use super::pseudoknots::trace_pseudoknots;
-
-/// A part of a ring decomposition: a loop, or a pseudoknot.
+/// A unit of the loop decomposition, evaluated as a whole: a loop, or the
+/// pseudoloops that pseudoknots join (a loop is evaluated once, so
+/// pseudoknots that meet in a loop are evaluated together).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Ring {
-    Loop(NestedLoop),
-    Pseudoknot(Pseudoknot),
+pub enum EvalUnit {
+    Loop(Loop),
+    PkLoops(PkLoops),
 }
 
-impl fmt::Display for Ring {
+impl fmt::Display for EvalUnit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Loop(l) => fmt::Display::fmt(l, f),
-            Self::Pseudoknot(pk) => fmt::Display::fmt(pk, f),
+            Self::PkLoops(p) => fmt::Display::fmt(p, f),
         }
     }
 }
 
-/// A structure split into loops and pseudoknots: what an
-/// `EnergyModel` evaluates.
-pub trait RingDecomposition {
-    /// Call `f` on every loop and pseudoknot. Without crossing pairs, a loop
-    /// after the loops it encloses, the loops of the exterior (open loops
-    /// and circles) last; with crossing pairs, the loops on no cycle, then
-    /// the pseudoknots.
-    fn for_each_ring<F: FnMut(&Ring)>(&self, f: F);
+/// A structure split into units of evaluation: what an `EnergyModel`
+/// evaluates.
+pub trait LoopDecomposition {
+    /// Call `f` on every unit. Without crossing pairs, a loop after the loops
+    /// it encloses, the loops of the exterior (open loops and circles) last;
+    /// with crossing pairs, the loops on no cycle and the links of pkstems,
+    /// then the units of pseudoknots.
+    fn for_each_unit<F: FnMut(&EvalUnit)>(&self, f: F);
 
-    /// All loops and pseudoknots, in the order of [`Self::for_each_ring`].
-    fn rings(&self) -> Vec<Ring> {
+    /// The duplex initiations of the structure: one per strand joined into
+    /// a complex (strands minus complexes; a complex is a set of strands
+    /// connected by pairs, crossing or not). Initiations are counted for the
+    /// structure, not in the context of a loop: two strands may be joined by
+    /// the pairs of a pseudoknot alone, with no open loop that starts on one
+    /// and ends on the other (as the open loops of a duplex do).
+    fn complex_initiations(&self) -> usize;
+
+    /// All units, in the order of [`Self::for_each_unit`].
+    fn units(&self) -> Vec<EvalUnit> {
         let mut out = Vec::new();
-        self.for_each_ring(|r| out.push(r.clone()));
+        self.for_each_unit(|u| out.push(u.clone()));
         out
     }
 }
 
-impl RingDecomposition for MultiPairTable {
-    fn for_each_ring<F: FnMut(&Ring)>(&self, mut f: F) {
+impl LoopDecomposition for MultiPairTable {
+    fn for_each_unit<F: FnMut(&EvalUnit)>(&self, mut f: F) {
         if !self.is_nested() {
-            return trace_pseudoknots(self, &mut f);
+            return trace_pk_loops(self, &mut f);
         }
-        trace_nested_loops(self, |l| f(&Ring::Loop(l)));
+        trace_all_loops(self, |l| f(&EvalUnit::Loop(l)));
+    }
+
+    fn complex_initiations(&self) -> usize {
+        if self.strands() == 1 {
+            return 0;
+        }
+        // One pass: the strand ends so far (strand k ends at ends[k]), and
+        // the strands that pairs join, each pair seen from its 3' base.
+        let mut ends = Vec::new();
+        let mut joined: Vec<(usize, usize)> = Vec::new();
+        for (j, s) in self.iter().enumerate() {
+            match s {
+                MultiStruct::StrandBreak | MultiStruct::StrandWrap => ends.push(j),
+                MultiStruct::Paired(i) if i < j => {
+                    let k = ends.partition_point(|&e| e < i);
+                    // Stacked pairs join the same strands: once is enough.
+                    if k < ends.len() && joined.last() != Some(&(k, ends.len())) {
+                        joined.push((k, ends.len()));
+                    }
+                }
+                _ => (),
+            }
+        }
+        if joined.is_empty() {
+            return 0;
+        }
+        let mut complexes = DisjointSets::new(ends.len() + 1);
+        joined.into_iter().for_each(|(a, b)| complexes.union(a, b));
+        (0..=ends.len()).filter(|&k| complexes.find(k) != k).count()
     }
 }
 
 /// The loops of a structure without crossing pairs (see
 /// `MultiPairTable::is_nested`): those closed by each pair, 5' to 3' by its
 /// 3' end, then those of the exterior.
-fn trace_nested_loops<F: FnMut(NestedLoop)>(mpt: &MultiPairTable, mut f: F) {
-    debug_assert!(mpt.is_nested(), "Crossing pairs: see trace_pseudoknots.");
+fn trace_all_loops<F: FnMut(Loop)>(mpt: &MultiPairTable, mut f: F) {
+    debug_assert!(mpt.is_nested(), "Crossing pairs: see trace_pk_loops.");
     for k in 0..mpt.len() {
         if let MultiStruct::Paired(p) = mpt.get(k) && p < k {
             loops_closed_by(mpt, Some((p, k)), &mut f);
@@ -76,7 +115,7 @@ fn trace_nested_loops<F: FnMut(NestedLoop)>(mpt: &MultiPairTable, mut f: F) {
 /// closed by (i, j), and with strand ends, the loops they split off. A
 /// strand break ends an open loop, a strand wrap closes a circle. With
 /// `None`, the loops of the exterior.
-fn loops_closed_by<F: FnMut(NestedLoop)>(mpt: &MultiPairTable, closing: Option<(usize, usize)>, f: &mut F) {
+fn loops_closed_by<F: FnMut(Loop)>(mpt: &MultiPairTable, closing: Option<(usize, usize)>, f: &mut F) {
     let (lo, hi) = closing.map_or((0, mpt.len()), |(i, j)| (i + 1, j));
     // The pairs since the last strand end, at `five`.
     let (mut five, mut pairs) = (lo, Pairs::None);
@@ -91,7 +130,7 @@ fn loops_closed_by<F: FnMut(NestedLoop)>(mpt: &MultiPairTable, closing: Option<(
                 k = q;
             }
             MultiStruct::StrandWrap => {
-                f(NestedLoop::new(take(&mut pairs), Gap::Wrap { last: k - 1, first: five }));
+                f(Loop::new(take(&mut pairs), Gap::Wrap { last: k - 1, first: five }));
                 five = k + 1;
             }
             MultiStruct::StrandBreak if closing.is_some() && head.is_none() => {
@@ -99,7 +138,7 @@ fn loops_closed_by<F: FnMut(NestedLoop)>(mpt: &MultiPairTable, closing: Option<(
                 five = k + 1;
             }
             MultiStruct::StrandBreak => {
-                f(NestedLoop::new(take(&mut pairs), Gap::Open { five, three: k - 1 }));
+                f(Loop::new(take(&mut pairs), Gap::Open { five, three: k - 1 }));
                 five = k + 1;
             }
             MultiStruct::Unpaired => (),
@@ -109,15 +148,15 @@ fn loops_closed_by<F: FnMut(NestedLoop)>(mpt: &MultiPairTable, closing: Option<(
     match (closing, head) {
         (Some((i, j)), None) => {
             pairs.push((j, i));
-            f(NestedLoop::new(pairs, Gap::None));
+            f(Loop::new(pairs, Gap::None));
         }
         (Some((i, j)), Some((head, three))) => {
             pairs.push((j, i));
             pairs.extend(&head);
-            f(NestedLoop::new(pairs, Gap::Open { five, three }));
+            f(Loop::new(pairs, Gap::Open { five, three }));
         }
         // Without a linear strand at the 3' end, nothing is left.
-        (None, _) if five < hi => f(NestedLoop::new(pairs, Gap::Open { five, three: hi - 1 })),
+        (None, _) if five < hi => f(Loop::new(pairs, Gap::Open { five, three: hi - 1 })),
         (None, _) => (),
     }
 }
@@ -126,15 +165,15 @@ fn loops_closed_by<F: FnMut(NestedLoop)>(mpt: &MultiPairTable, closing: Option<(
 mod tests {
     use super::*;
 
-    fn lp(pairs: &[(usize, usize)], gap: Gap) -> Ring {
-        Ring::Loop(NestedLoop::new(Pairs::from(pairs.to_vec()), gap))
+    fn lp(pairs: &[(usize, usize)], gap: Gap) -> EvalUnit {
+        EvalUnit::Loop(Loop::new(Pairs::from(pairs.to_vec()), gap))
     }
 
     #[test]
     fn loops_closed_by_a_pair() {
         let closed_by = |db: &str, closing: Option<(usize, usize)>| {
             let mut out = Vec::new();
-            loops_closed_by(&MultiPairTable::try_from(db).unwrap(), closing, &mut |l| out.push(Ring::Loop(l)));
+            loops_closed_by(&MultiPairTable::try_from(db).unwrap(), closing, &mut |l| out.push(EvalUnit::Loop(l)));
             out
         };
         assert_eq!(closed_by("(...)", Some((0, 4))), [lp(&[(4, 0)], Gap::None)]);
@@ -159,7 +198,7 @@ mod tests {
 
     #[test]
     fn loops_of_nested_structures() {
-        for (db, rings) in [
+        for (db, units) in [
             (".", vec![
                 lp(&[], Gap::Open { five: 0, three: 0 }),
             ]),
@@ -219,21 +258,21 @@ mod tests {
                 lp(&[(13, 17)], Gap::Wrap { last: 17, first: 11 }),
             ]),
         ] {
-            assert_eq!(MultiPairTable::try_from(db).unwrap().rings(), rings, "{db}");
+            assert_eq!(MultiPairTable::try_from(db).unwrap().units(), units, "{db}");
         }
     }
 
     /// The loops of the walk between paired bases and of the general tracer
-    /// (see `pseudoknots.rs`) are the same, up to their order.
+    /// (see `loop_graph.rs`) are the same, up to their order.
     fn check_walk(db: &str) {
         let mpt = MultiPairTable::try_from(db).unwrap();
         assert!(mpt.is_nested(), "{db}");
         let mut walked = Vec::new();
-        trace_nested_loops(&mpt, |l| walked.push(format!("{l:?}")));
+        trace_all_loops(&mpt, |l| walked.push(format!("{l:?}")));
         let mut nested = Vec::new();
-        trace_pseudoknots(&mpt, &mut |r: &Ring| match r {
-            Ring::Loop(l) => nested.push(format!("{l:?}")),
-            Ring::Pseudoknot(pk) => panic!("{db}: {pk}"),
+        trace_pk_loops(&mpt, &mut |r: &EvalUnit| match r {
+            EvalUnit::Loop(l) => nested.push(format!("{l:?}")),
+            EvalUnit::PkLoops(r) => panic!("{db}: {r}"),
         });
         walked.sort();
         nested.sort();
@@ -265,4 +304,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn complex_initiations() {
+        let joins = |db: &str| MultiPairTable::try_from(db).unwrap().complex_initiations();
+        for (db, n) in [("((((....))))", 0), ("..^..^", 0), ("((..))^((..))^", 0), ("(((+)))+...", 1),
+                        ("((..+..))^", 1), ("..(..^..)", 1), ("(..+..)+(..+..)", 2), ("(.+.)+(.+.)", 2),
+                        ("(.[+.)+.]", 2),
+                        // Two hairpins joined by a kiss alone.
+                        ("((((..[[[[..))))+((((..]]]]..))))", 1)] {
+            assert_eq!(joins(db), n, "{db}");
+        }
+    }
 }

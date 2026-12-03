@@ -8,11 +8,13 @@ use anyhow::Result;
 use env_logger::Builder;
 
 use fuzzyfold::energy::EnergyModel;
+use fuzzyfold::energy::EnergyTerms;
+use fuzzyfold::energy::LoopDecomposition;
 use fuzzyfold::structure::MultiPairTable;
-use fuzzyfold::structure::ClosedRegions;
+use fuzzyfold::structure::closed_regions::ClosedRegions;
 use fuzzyfold::input_parsers::ruler;
 use fuzzyfold::input_parsers::read_eval_input;
-use fuzzyfold::energy_parsers::{log_terms, EnergyModelArguments};
+use fuzzyfold::energy_parsers::{log_part, log_term, EnergyModelArguments};
 
 
 #[derive(Debug, Args)]
@@ -61,16 +63,35 @@ fn main() -> Result<()> {
 
     let is_rna = cli.energy.dna.is_none();
     let (header, sequence, structure) = read_eval_input(&cli.eval.input, is_rna)?;
-    cli.energy.warn_circular(&sequence);
     if let Some(h) = header {
         println!("{}", h.yellow())
     }
 
     let pairings = MultiPairTable::try_from(&structure)?;
-    if log_enabled!(Level::Info) {
-        log_terms(&model.energy_terms(&sequence, &pairings)?);
-    }
-    let energy = model.energy_of_structure(&sequence, &pairings)?;
+    let energy = if log_enabled!(Level::Info) {
+        // -v: each unit of evaluation with its energy; -vv: also its parts.
+        let parts = log_enabled!(Level::Debug);
+        let mut total = Ok(0);
+        pairings.for_each_unit(|u| {
+            let Ok(sum) = total else { return };
+            let e = if parts {
+                model.terms_of_unit(&sequence, u, &mut log_part)
+            } else {
+                model.energy_of_unit(&sequence, u)
+            };
+            if let Ok(e) = e {
+                log_term(&u.to_string(), e);
+            }
+            total = e.map(|e| sum + e);
+        });
+        let initiations = model.energy_of_complex_initiations(&pairings);
+        if initiations != 0 {
+            log_term(&format!("Duplex initiation x {}", pairings.complex_initiations()), initiations);
+        }
+        total? + initiations
+    } else {
+        model.energy_of_structure(&sequence, &pairings)?
+    };
 
     if log_enabled!(Level::Info) && !pairings.is_nested() {
         info!("Pseudoknot density: {}", ClosedRegions::from(&pairings).density());

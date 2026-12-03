@@ -1,4 +1,4 @@
-use crate::parameters::tables::MismatchParams;
+use crate::parameters::nn_parameterset::MismatchParams;
 
 pub static MISMATCH_HAIRPIN_EN37: MismatchParams = [
     [ /* [cl][5] [3]:    A      C      G      T */

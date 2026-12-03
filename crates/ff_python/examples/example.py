@@ -71,15 +71,16 @@ pk1 = "[[[....(((((]]]......)))))"
 print("\nPseudoknot energy evaluation:")
 print(f"sequence: {seq}\nsecondary structure: {pk1}")
 emodel = ff.Fuzzyfold()
-# Per-loop breakdown (like ff-eval -v): pseudoknot terms are nested below
-# the pseudoknot (levels 1 and 2).
-for level, desc, e in emodel.energy_terms(seq, pk1):
-    print(f"{'  ' * level}{desc:<{48 - 2 * level}} {e:6.2f} kcal/mol")
+# The terms of the energy (like ff-eval -v): each loop, and the terms of the
+# pseudoknot; they sum to the energy.
+for desc, e in emodel.energy_terms(seq, pk1):
+    print(f"{desc:<48} {e:6.2f} kcal/mol")
 print(f"energy: {emodel.energy_of_structure(seq, pk1):6.2f} kcal/mol")
 
-# The stems of the pseudoknot, as the evaluation sees them.
-for pairs, strained in ff.stems(pk1):
-    print(pairs, "strained" if strained else "relaxed")
+# The stems of the pseudoknot, as the evaluation sees them: pkstems
+# (strained) and branches of its pseudoloops.
+for pairs, kind in ff.stems(pk1):
+    print(pairs, kind)
 
 # The structure itself: pairs, closed regions, density.
 print(ff.pairs(pk1))

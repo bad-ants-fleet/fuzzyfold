@@ -1,84 +1,181 @@
-//! Energy parameters for pseudoknotted structures.
-//!
-//! All energy values are in dcal/mol (1/100 kcal/mol), consistent with
-//! the rest of `ff_energy`. They are given at 37 C and are not rescaled
-//! with temperature.
-//!
-//! Which parts of a pseudoknot the terms apply to is decided by the cycles of
-//! the loop graph, independent of the order of the strands (see
-//! `Pseudoknot`): a stem is strained if its pairs lie on a cycle, a segment
-//! of a loop if two visits of the same block enclose it.
-//!
-//! ```text
-//! E = init     * knots (blocks that share strained segments)
-//!   + stem     * strained stems
-//!   + unpaired * unpaired bases in the pseudoloop
-//!   + branch   * branches of the pseudoloop (nested pairs, relaxed helix ends)
-//!   + sum of round(stack_scale * stack)        over stacks in strained stems
-//!   + sum of round(interior_scale * interior)  over interior loops and bulges
-//!                                              in strained stems
-//!   + helix ends: terminal penalty, mismatch or dangles (see below)
-//! ```
-//!
-//! Everything else is evaluated with the nearest-neighbor model, as loops
-//! outside the pseudoknot: stacks and interior loops of relaxed stems, and
-//! the loops on no cycle. A segment of a pseudoknot that is not strained
-//! leads to a strand end: its helix ends are evaluated as in the exterior
-//! loop. One duplex initiation per strand joined, for the complex.
-//!
-//! Every helix end of a loop of the pseudoknot gets its terminal 
-//! penalty, and a mismatch if both of its flanks are in the same context 
-//! (`mismatch_multi` in the pseudoloop, `mismatch_exterior` in an 
-//! exterior-type stretch), else the dangle on each side (`-d2` neighbors). 
-//! This includes the ends of strained stems and the children in the 
-//! pseudoloop.
-//!
-//! TODO: compare with the Dirks & Pierce model as used in HotKnots. Its
-//! counterparts of the terms are noted below; it also has an initiation in a
-//! multiloop or in another pseudoloop, and parameters for a multiloop inside
-//! a band, which have no counterpart here. Also compare: terminal penalties
-//! and dangles of helix ends in the pseudoloop, and whether a stem should 
-//! continue through large interior loops (here it does, scaled by 
-//! `interior_scale`).
+//! Energy parameters for pseudoknots, see [`PKParams`].
 
-/// Energy parameters for pseudoknots.
+/// Energy parameters for pseudoknots: a preliminary model, not yet
+/// published, used by [`Fuzzyfold`](crate::Fuzzyfold).
 ///
-/// The default values come from a preliminary training on the HotKnots
-/// data sets (Andronescu, Pop & Condon 2010), with the nearest neighbor
-/// parameters of `RNA_EXTENDED`.
+/// All energies are in units of 10 cal/mol (100 = 1 kcal/mol), as in the
+/// rest of `ff_energy`. They are given at 37 C and are not rescaled with
+/// temperature.
+///
+/// What is strained is decided by the loop graph (a vertex per loop, an
+/// edge per pair), independent of the order of the strands (see
+/// [`Pseudoknot`](crate::Pseudoknot)): a stem is strained if its pairs lie
+/// on a cycle (a pkstem). A pkstem continues through the loops that its
+/// cycle only passes (its links: stacks, bulges, interior loops, and
+/// multiloops and open loops between cycles that close elsewhere). The
+/// loops where cycles meet or close are the pseudoloops; the pkstem ends
+/// cut them into arcs (see [`PkArc`](crate::PkArc)), strained or free. A
+/// segment is the part of a loop from one pair to the next, both paired
+/// bases included: a segment of n bases has n - 2 unpaired bases.
+///
+/// The principle: along a cycle, rigid helices alternate with flexible
+/// single strands and hinges, and the cycle closes only if they reach
+/// across the helices. Helices that meet across at most one base can stack
+/// coaxially into one straight rod; each choice of stacks fixes what the
+/// strands around it span. The general model has no stacks; pseudoknots of
+/// two stems list their stacks (below).
+///
+/// # General model
+///
+/// ```text
+/// E = per strained arc of u bases: arc + arc_log * ln(1 + u)
+///   + per span that is too short (see below): span_too_short
+///   + per rigid piece of more than RIGID_MAX_PAIRS pairs: stem_too_long
+///   + helix ends: terminal penalty, and dangles (d2) only into segments
+///     that are not strained
+/// ```
+///
+/// A classic H-type has three strained arcs (L1, L2 and L3), and the arcs
+/// of a pseudoknot are two per pkstem, one of them free per open
+/// pseudoloop. The bases u of an arc are its unpaired bases and
+/// PAIR_REACH per pair inside it (a branch): a long arc loses more
+/// entropy when it is held between the pkstem ends.
+///
+/// Rigid pieces: a link keeps the helix stacked if it is a stack, a bulge
+/// of one base, or an interior loop of at most two unpaired bases on each
+/// side; the other links are hinges, and cut a pkstem into rigid pieces
+/// (see [`Pkstem`](crate::Pkstem)). The length of a rigid piece is its
+/// pairs and the longer side of each of its rigid links (a 1 x 1 interior
+/// loop sits in the helix like a pair). A rigid piece winds about once per
+/// RIGID_MAX_PAIRS pairs; a longer piece pays `stem_too_long`.
+///
+/// Spans: a pseudoknot is a graph of rods and connectors. The rods are the
+/// rigid pieces (and pieces stacked across junctions, below); a rod of n
+/// pairs reaches n / PAIRS_PER_BASE bases along its axis (rounded up). The
+/// connectors are flexible: each strained arc, of its unpaired bases and
+/// PAIR_REACH per pair inside it (a branch), and each hinge, of its shorter
+/// side (a side through the strand ends does not count). Their ends are the
+/// nodes: the pkstem ends, and the ends of the pieces at the hinges. Each
+/// stretch of a rod between two of its nodes, of n pairs, must be spanned
+/// by each connector between them and by the shortest route around it
+/// (connectors at their length, other rods at their reach, through no
+/// other node of the rod), each at least the shortest loop across its
+/// minor groove: minor(n), from the tables below (S. Cao and S.-J. Chen
+/// (2006). Predicting RNA pseudoknot folding thermodynamics. Nucleic Acids
+/// Res. 34(9):2634-2652. <https://doi.org/10.1093/nar/gkl346>), n for fewer
+/// than 3 pairs, and beyond RIGID_MAX_PAIRS one base more per
+/// PAIRS_PER_BASE pairs. Each span that is too short pays `span_too_short`.
+/// The cycles of a pseudoknot are checked one by one: this is necessary for
+/// them to close, and sufficient where they share no part.
+///
+/// Rings: a pkstem closed into a ring has no pseudoloop. Its hinges are its
+/// strained arcs (their sides without strand ends); without a hinge it is
+/// not allowed (`EnergyError::RigidRing`): both strands would be circles
+/// wound around each other. Each piece is spanned by the other pieces
+/// (their reach) and the hinges around the ring.
+///
+/// # Coaxial stacks
+///
+/// A pseudoknot lists its configurations: without stacks (the general
+/// model), and each set of junctions. The lowest configuration counts, or
+/// all are summed as an ensemble, -RT ln(sum of exp(-G/RT))
+/// (`Fuzzyfold::with_assignment_sum`). Stacks are listed for pseudoknots
+/// of at most two pkstems, for now. A model can be built without stacks
+/// (`Fuzzyfold::with_h_type_model`): all pseudoknots then follow the
+/// general model.
+///
+/// A junction is a segment of at most one unpaired base between two
+/// pkstem ends, or a pkstem end and a branch; each end stacks at most
+/// once. The helices it joins stack, flush (no base) or across a mismatch
+/// of its base with the last base before it or the first after it, which
+/// that arc then lacks. A stack replaces the dangles of the two helix ends
+/// it joins; their terminal AU/GU penalties stay (as in Turner 2004). The
+/// other helix ends follow the general model.
+///
+/// A junction joins its two ends into one node, and the pieces at it into
+/// one straight rod, which must not close into a ring. An arc between the
+/// two ends of a piece stacked at one of them crosses a known groove: the
+/// major one (major(n)) if it arrives at the pkstem of that piece, the minor
+/// one if it leaves it. In the classic H-type, L2 is the junction: L1
+/// crosses the major groove of S2, L3 the minor groove of S1. A
+/// configuration with stacks forms only if no span is too short.
+///
+/// That a loop is too short at all counts most: known H-types with a loop
+/// one to three bases below the minimum exist, and the minima of long
+/// stems are less certain.
+///
+/// # Parameters
+///
+/// `arc`, `arc_log`, `span_too_short` and `stem_too_long`, fitted on the
+/// training data (ff_training): each known structure there is compared
+/// with decoys of the same sequence, a known pseudoknot with nested
+/// decoys, a known nested structure with pseudoknotted ones; a known
+/// structure is beaten if a decoy has a lower energy. `arc` 4.90 (Round
+/// 11) beats the fewest references; 4.00 fits the measured H-types (their
+/// wild types within 0.3 kcal/mol, about 2.9 too unstable at 4.90).
+/// `arc_log` made every fit worse and is off; `span_too_short` and
+/// `stem_too_long` are 3.00, the same order as a missing stack.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PKParams {
-    /// Initiation, per knot: blocks of the loop graph that share strained
-    /// segments.
-    /// HotKnots: Ps, the initiation in an exterior context.
-    pub init: i32,
-    /// Per strained stem (its pairs lie on a cycle of the loop graph).
-    /// HotKnots: Pb, per band.
-    pub stem: i32,
-    /// Per branch in a strained segment: a pair that is not on a cycle (a
-    /// nested pair, a relaxed stem, an enclosing pair).
-    /// HotKnots: Pps, per nested pair.
-    pub branch: i32,
-    /// Per unpaired base in a strained segment. HotKnots: Pup.
-    pub unpaired: i32,
-    /// Scale factor for stacking energies in a strained stem, applied
-    /// as `round(stack_scale * stack)` to each stack. HotKnots: stP.
-    pub stack_scale: f64,
-    /// Scale factor for interior loop and bulge energies in a strained
-    /// stem, applied as `round(interior_scale * interior)` to each loop. 
-    /// HotKnots: intP.
-    pub interior_scale: f64,
+    /// Per strained arc of a pseudoloop (per hinge of a pkstem closed into
+    /// a ring).
+    pub arc: i32,
+    /// Per strained arc, times ln(1 + u) of its u bases.
+    pub arc_log: i32,
+    /// Per span that is too short, in the configuration without stacks.
+    pub span_too_short: i32,
+    /// Per rigid piece of more than `RIGID_MAX_PAIRS` pairs.
+    pub stem_too_long: i32,
 }
+
+/// The discontinuous backbone of a coaxial stack across a mismatch, added
+/// to the terminal mismatch of the helix that the mismatch continues: Turner
+/// 2004 (NNDB). Mismatches that could pair are not considered.
+pub const COAXIAL_MISMATCH: i32 = -210;
+
+/// The shortest loop across the major (deep) groove of a stem of n pairs
+/// (index n), in coaxially stacked H-types: Cao & Chen 2006, Table 2 (L1).
+/// Entries below 3 pairs are not used (see [`PKParams`]).
+pub const MAJOR_GROOVE_MIN: [usize; 13] = [4, 4, 4, 2, 1, 1, 1, 1, 2, 2, 2, 5, 5];
+
+/// The shortest loop across the minor (shallow) groove of a stem of n pairs
+/// (index n), as `MAJOR_GROOVE_MIN`: Cao & Chen 2006, Table 2 (L2,
+/// our L3).
+pub const MINOR_GROOVE_MIN: [usize; 13] = [4, 4, 4, 2, 3, 4, 4, 5, 5, 6, 6, 9, 9];
+
+impl PKParams {
+    /// A span of u bases where the shortest is m (see [`PKParams`]).
+    pub(crate) fn too_short(&self, u: usize, m: usize) -> i32 {
+        if u < m { self.span_too_short } else { 0 }
+    }
+
+    /// A strained arc of u bases (see [`PKParams`]).
+    pub(crate) fn arc(&self, u: usize) -> i32 {
+        self.arc + (self.arc_log as f64 * (1.0 + u as f64).ln()).round() as i32
+    }
+}
+
+/// The bases that a pair inside an arc or a side of a hinge (a branch) adds
+/// to it: about the diameter of a helix. Pkstem ends add nothing: the
+/// minima across the grooves are measured between them.
+pub const PAIR_REACH: usize = 3;
+
+/// The pairs of stacked helices that one base of a linker spans along
+/// them: the rise of an A-form helix per pair (about 2.8 A) against the
+/// reach of a stretched nucleotide (about 6 A); an estimate, not fitted.
+pub const PAIRS_PER_BASE: usize = 2;
+
+/// The longest rigid piece of a pkstem without `stem_too_long`: about one turn
+/// of an A-form helix, the end of the tables of shortest loops.
+pub const RIGID_MAX_PAIRS: usize = 12;
 
 impl Default for PKParams {
     fn default() -> Self {
         PKParams {
-            init: 179,             //  1.79 kcal/mol
-            stem: 519,             //  5.19 kcal/mol
-            branch: 164,           //  1.64 kcal/mol
-            unpaired: 10,          //  0.10 kcal/mol
-            stack_scale: 0.90,
-            interior_scale: 1.12,
+            arc: 490,                  //  4.90 kcal/mol
+            arc_log: 0,                //  0.00 kcal/mol
+            span_too_short: 300,       //  3.00 kcal/mol
+            stem_too_long: 300,        //  3.00 kcal/mol
         }
     }
 }

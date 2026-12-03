@@ -2,7 +2,7 @@
 //! four-way shifts (two pairs exchange their bases), with their barriers.
 
 
-use ff_energy::NestedLoop;
+use ff_energy::decomposition::Loop;
 use ff_energy::EnergyModel;
 
 use crate::Move;
@@ -18,7 +18,7 @@ struct Joined {
     pair: Pair,
     outer: usize,
     inner: usize,
-    combo: NestedLoop,
+    combo: Loop,
 }
 
 impl Joined {
@@ -150,9 +150,9 @@ pub(crate) fn four_way_loops<E: EnergyModel>(
 ) -> (usize, // center
       usize, // merge1
       usize, // merge2
-      NestedLoop, // inside
-      NestedLoop, // outer1
-      NestedLoop) // outer2
+      Loop, // inside
+      Loop, // outer1
+      Loop) // outer2
 {
     match mv {
         Move::ShiftIKLJ { i, j, k, l } => {
@@ -221,7 +221,7 @@ fn four_way_barrier<E: EnergyModel>(
 /// For a figure in Badelt et al. 2026: the energies of a three-way shift and
 /// the kind of rearrangement, printed.
 #[cfg(feature = "shift_analysis")]
-fn print_three_way(_o: &NestedLoop, _i: &NestedLoop, outer1: &NestedLoop, inner1: &NestedLoop,
+fn print_three_way(_o: &Loop, _i: &Loop, outer1: &Loop, inner1: &Loop,
     (outer0_en, inner0_en, outer1_en, inner1_en): (i32, i32, i32, i32)) {
         let d_en = (outer1_en + inner1_en) - (outer0_en + inner0_en);
         let a_en = (outer1_en - outer0_en).max(inner1_en - inner0_en);
@@ -243,7 +243,7 @@ fn print_three_way(_o: &NestedLoop, _i: &NestedLoop, outer1: &NestedLoop, inner1
 /// For a figure in Badelt et al. 2026: the energies of a four-way shift and
 /// the kind of rearrangement, printed.
 #[cfg(feature = "shift_analysis")]
-fn print_four_way(_m1: &NestedLoop, _m2: &NestedLoop, outer1: &NestedLoop, outer2: &NestedLoop,
+fn print_four_way(_m1: &Loop, _m2: &Loop, outer1: &Loop, outer2: &Loop,
     (center_en, merge1_en, merge2_en, inside_en, outer1_en, outer2_en): (i32, i32, i32, i32, i32, i32)) {
         let d_en = (inside_en + outer1_en + outer2_en) - (center_en + merge1_en + merge2_en);
         let a_en = (outer1_en + outer2_en - center_en).max(inside_en - merge1_en - merge2_en);
@@ -277,6 +277,7 @@ fn print_four_way(_m1: &NestedLoop, _m2: &NestedLoop, outer1: &NestedLoop, outer
 mod tests {
     use super::*;
     use ff_energy::Fuzzyfold;
+    use ff_energy::decomposition::Gap;
     use crate::movesets::loop_table::table;
 
     #[test]
@@ -341,7 +342,7 @@ mod tests {
 
         let (_, _, _, inner, _, _) = four_way_loops(&ltab, &m);
         // The interior loop closed by (1, 15) with the inner pair (7, 11).
-        assert_eq!((inner.gap(), inner.pairs()), (ff_energy::Gap::None, &[(7, 11), (15, 1)][..]));
+        assert_eq!((inner.gap(), inner.pairs()), (Gap::None, &[(7, 11), (15, 1)][..]));
     }
 
     #[test]

@@ -1,6 +1,6 @@
-use crate::parameters::tables::StackParams;
-use crate::parameters::tables::ExtendedStackParams;
-use crate::parameters::tables::{P, E};
+use crate::parameters::nn_parameterset::StackParams;
+use crate::parameters::nn_parameterset::ExtendedStackParams;
+use crate::parameters::nn_parameterset::{P, E};
 
 pub static STACKPARAMS_EN37: StackParams = [
     /* [cl] [i]:   AT     TA     CG     GC     GT     TG */

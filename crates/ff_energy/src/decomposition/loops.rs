@@ -1,8 +1,8 @@
-//! Loops nested along the backbone (see `RingDecomposition`).
+//! Loops traced along the backbone (see `LoopDecomposition`).
 
-use std::borrow::Cow;
 use std::fmt;
 use std::ops::Range;
+use std::borrow::Cow;
 
 use crate::Base;
 
@@ -10,7 +10,7 @@ type Pair = (usize, usize);
 
 /// The pairs of a loop: none, one or two inline, more in a `Vec`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) enum Pairs {
+pub enum Pairs {
     #[default]
     None,
     One((usize, usize)),
@@ -30,7 +30,7 @@ impl From<Vec<(usize, usize)>> for Pairs {
 }
 
 impl Pairs {
-    pub(crate) fn as_slice(&self) -> &[(usize, usize)] {
+    pub fn as_slice(&self) -> &[(usize, usize)] {
         match self {
             Pairs::None => &[],
             Pairs::One(p) => std::slice::from_ref(p),
@@ -49,7 +49,7 @@ impl Pairs {
     }
 
     /// Rotate the pairs `k` to the left.
-    pub(crate) fn rotate_left(&mut self, k: usize) {
+    pub fn rotate_left(&mut self, k: usize) {
         self.as_mut_slice().rotate_left(k);
     }
 
@@ -69,7 +69,7 @@ impl Pairs {
         }
     }
 
-    pub(crate) fn push(&mut self, pair: (usize, usize)) {
+    pub fn push(&mut self, pair: (usize, usize)) {
         match self {
             Pairs::Many(v) => v.push(pair),
             Pairs::None => *self = Pairs::One(pair),
@@ -79,15 +79,16 @@ impl Pairs {
     }
 
     /// Append the pairs of `other`.
-    pub(crate) fn extend(&mut self, other: &Pairs) {
+    pub fn extend(&mut self, other: &Pairs) {
         let all = Pairs::concat(&[self.as_slice(), other.as_slice()]);
         *self = all;
     }
 }
 
-/// A stretch of a loop between two helix ends (see `NestedLoop::stretches`):
-/// its ends, the paired bases (or the strand ends of an open loop or a
-/// circle), and its unpaired bases. The bases that point to the loop, for
+/// A stretch of a loop: the unpaired bases between two helix ends (see
+/// `Loop::stretches`), and its ends, the paired bases (or the strand ends
+/// of an open loop or a circle). A stretch holds no pair; the segments of
+/// a loop (`Loop::segments`) include the paired bases at their ends. The bases that point to the loop, for
 /// the lookup of the move sets, are `unpaired.start..=ends.1`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stretch {
@@ -107,22 +108,23 @@ pub enum Gap {
     Wrap { last: usize, first: usize },
 }
 
-/// A loop nested along the backbone: its pairs in loop order, each (a, b)
+/// A loop traced along the backbone: its pairs in loop order, each (a, b)
 /// as seen from the loop, where the walk arrives at a and continues at b.
 /// A closed loop lists its closing pair (j, i) last; an open loop starts at
 /// its 5' end, a loop through the wrap at the first base of the strand.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NestedLoop {
+pub struct Loop {
     pairs: Pairs,
     gap: Gap,
 }
 
-impl NestedLoop {
-    pub(crate) fn new(pairs: Pairs, gap: Gap) -> Self {
+impl Loop {
+    pub fn new(pairs: Pairs, gap: Gap) -> Self {
         Self { pairs, gap }
     }
 
-    /// The pairs in loop order, each (a, b) as seen from the loop.
+    /// The pairs in loop order, each (a, b) as seen from the loop; a closed
+    /// loop lists its closing pair (j, i) last.
     pub fn pairs(&self) -> &[(usize, usize)] {
         self.pairs.as_slice()
     }
@@ -168,41 +170,60 @@ impl NestedLoop {
 /// By loop type (hairpin, interior, multiloop, exterior, joint exterior,
 /// circular), the pairs (i, j) with i < j; a joint exterior loop (from a 5'
 /// end after its 3' end) lists them in loop order. A loop that meets its
-/// pairs out of order (of a pseudoknot) lists them in loop order as seen
-/// from the loop.
-impl fmt::Display for NestedLoop {
+/// pairs out of index order (in this drawing) lists them in loop order as
+/// seen from the loop. The type is that of the shape; whether a loop is a
+/// pseudoloop is decided by the loop decomposition, not here.
+impl fmt::Display for Loop {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let canonical: Vec<(usize, usize)> = self.pairs().iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
+        let canonical: Vec<(usize, usize)> = self.pairs()
+            .iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
         // Branches in index order, and only the closing pair of a closed loop seen from inside.
-        let body = match self.gap { Gap::None => &self.pairs()[..self.pairs().len().saturating_sub(1)], _ => self.pairs() };
+        let body = match self.gap { 
+            Gap::None => &self.pairs()[..self.pairs().len().saturating_sub(1)], 
+            _ => self.pairs() 
+        };
         let ordered = body.windows(2).all(|w| w[0].1 < w[1].0) && body.iter().all(|&(a, b)| a < b);
-        let joint = matches!(self.gap, Gap::Open { five, three } if five > three);
+        let joint = self.is_joint();
         if !ordered && !joint {
-            let pairs: Vec<String> = self.pairs().iter().map(|(a, b)| format!("({a:>3}, {b:>3})")).collect();
-            return write!(f, "{:<8} {}", "Pseudol.", pairs.join(", "));
+            let kind = match (self.gap, self.pairs().len()) {
+                (Gap::None, 1) => "Hairpin",
+                (Gap::None, 2) => "Interior",
+                (Gap::None, _) => "Multibr.",
+                (Gap::Open { .. }, _) => "Exterior",
+                (Gap::Wrap { .. }, _) => "Circular",
+            };
+            return write!(f, "{:<8} {}", kind, fmt_pairs(self.pairs()));
         }
         match (self.gap, self.pairs()) {
             (Gap::None, [(j, i)]) => write!(f, "{:<8} ({:>3}, {:>3})", "Hairpin", i, j),
             (Gap::None, [(p, q), (j, i)]) =>
                 write!(f, "{:<8} ({:>3}, {:>3}), ({:>3}, {:>3})", "Interior", i, j, p, q),
             (Gap::None, [.., (j, i)]) => write!(f, "{:<8} ({:>3}, {:>3}), {}",
-                "Multibr.", i, j, fmt_branches(&canonical[..canonical.len() - 1])),
+                "Multibr.", i, j, fmt_pairs(&canonical[..canonical.len() - 1])),
             (Gap::None, []) => unreachable!("A closed loop has a closing pair."),
             (Gap::Open { five, three }, _) if !joint => write!(f, "{:<8} [{:>3}, {:>3}], {}",
-                "Exterior", five, three, fmt_branches(&canonical)),
+                "Exterior", five, three, fmt_pairs(&canonical)),
             (Gap::Open { five, three }, _) => write!(f, "{:<8} [{:>3}, {:>3}], {}",
-                "Jxterior", five, three, fmt_branches(&canonical)),
+                "Jxterior", five, three, fmt_pairs(&canonical)),
             (Gap::Wrap { last, first }, _) => write!(f, "{:<8} [{:>3}, {:>3}], {}",
-                "Circular", first, last, fmt_branches(&canonical)),
+                "Circular", first, last, fmt_pairs(&canonical)),
         }
     }
+}
+
+/// Pairs joined by ", ", each in the given brackets.
+fn fmt_pairs(pairs: &[(usize, usize)]) -> String {
+    pairs.iter()
+        .map(|(a, b)| format!("({a:>3}, {b:>3})"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The operations of the move sets, for the loops of one strand without
 /// pseudoknots, linear or circular: pairs are added and removed within one
 /// loop at a time. Joint exterior loops and the loops of a pseudoknot are
 /// not covered (their pairs are not in index order).
-impl NestedLoop {
+impl Loop {
     /// The closing pair (i, j) of a closed loop.
     pub fn closing(&self) -> Option<(usize, usize)> {
         let (j, i) = *self.pairs().last().filter(|_| self.gap == Gap::None)?;
@@ -278,8 +299,11 @@ impl NestedLoop {
 
     /// Add the pair (i, j) of two unpaired bases of the loop: the outer loop
     /// keeps the gap, the inner loop is closed by (i, j). Returns (outer, inner).
+    /// Only for loops whose indices increase from the gap (not a joint
+    /// exterior loop), so that (i, j) does not enclose the gap.
     pub fn split_loop(&self, i: usize, j: usize) -> (Self, Self) {
         debug_assert!(i < j, "Split pair (i,j) must satisfy i < j");
+        debug_assert!(!self.is_joint(), "Split of a joint exterior loop.");
         let (branches, closing) = self.branches();
         let lo = branches.partition_point(|&(a, _)| a < i);
         let hi = branches.partition_point(|&(a, _)| a < j);
@@ -290,8 +314,10 @@ impl NestedLoop {
     }
 
     /// Remove the closing pair of `inner`, a branch of this loop: its pairs
-    /// take the place of that branch.
+    /// take the place of that branch. Only for loops whose indices increase
+    /// from the gap (not a joint exterior loop), as `split_loop`.
     pub fn join_loop(&self, inner: &Self) -> Self {
+        debug_assert!(!self.is_joint(), "Join into a joint exterior loop.");
         let (j, i) = inner.closing().map(|(i, j)| (j, i)).expect("The inner loop is closed.");
         let (inside, _) = inner.branches();
         let pairs = self.pairs();
@@ -299,6 +325,12 @@ impl NestedLoop {
         debug_assert_eq!(pairs[k], (i, j), "The inner loop is a branch.");
         let pairs = Pairs::concat(&[&pairs[..k], inside, &pairs[k + 1..]]);
         Self { pairs, gap: self.gap }
+    }
+
+    /// An open loop from a 5' end after its 3' end: it passes a strand
+    /// break between two of its pairs.
+    fn is_joint(&self) -> bool {
+        matches!(self.gap, Gap::Open { five, three } if five > three)
     }
 
     /// The open loop one base longer at its 3' end.
@@ -310,21 +342,13 @@ impl NestedLoop {
     }
 }
 
-/// Branches as "[  i,   j], ..." for display.
-fn fmt_branches(branches: &[(usize, usize)]) -> String {
-    branches.iter()
-        .map(|(i, j)| format!("[{:>3}, {:>3}]", i, j))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::NucleotideVec;
 
-    fn lp(pairs: &[(usize, usize)], gap: Gap) -> NestedLoop {
-        NestedLoop::new(Pairs::from(pairs.to_vec()), gap)
+    fn lp(pairs: &[(usize, usize)], gap: Gap) -> Loop {
+        Loop::new(Pairs::from(pairs.to_vec()), gap)
     }
 
     #[test]
@@ -353,6 +377,15 @@ mod tests {
         let multi = lp(&[(2, 8), (9, 20), (22, 38), (40, 0)], Gap::None);
         assert_eq!(multi.index_pairs(), vec![(0, 40), (2, 8), (9, 20), (22, 38)]);
         assert_eq!(multi.stretches().flat_map(|s| s.unpaired).collect::<Vec<_>>(), vec![1, 21, 39]);
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "Split of a joint exterior loop.")]
+    fn split_of_a_joint_loop() {
+        // The inner loop of ((..+..)): 5, 6, (7, 1), 2, 3. The pair (3, 5)
+        // would enclose the strand break, which split_loop cannot place.
+        lp(&[(7, 1)], Gap::Open { five: 5, three: 3 }).split_loop(3, 5);
     }
 
     #[test]

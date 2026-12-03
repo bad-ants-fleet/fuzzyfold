@@ -20,18 +20,28 @@ kinetics. One author reviews every line; read this before changing code.
   and `MultiPairTable` (2 bytes per position, the input of everything else).
   Both hold one or more strands and pseudoknots. See the crate docs of
   `ff_structure` (`cargo doc -p ff_structure --open`).
-- Energy: `MultiPairTable` implements `RingDecomposition`, which yields
-  `Ring` items: a `NestedLoop` (a loop traced along the backbone) or a
-  `Pseudoknot`; an `EnergyModel` evaluates them: `Fuzzyfold` (under
+- Energy: `MultiPairTable` implements `LoopDecomposition`, which yields
+  units of evaluation (`EvalUnit`): a `Loop` (a loop traced along the
+  backbone) or a `PkLoops` (the loops of pseudoknots, evaluated together).
+  An `EnergyModel` evaluates them, energies only (evaluation, kinetics);
+  `EnergyTerms` evaluates them with their parts (`ff-eval -vv`, training).
+  Both traits share one implementation of the rules per model, with a note
+  callback that does nothing for `EnergyModel`. Models: `Fuzzyfold` (under
   development) or `ViennaRNA` (fixed, for comparisons; `Fuzzyfold` uses its
-  loop energies until the models diverge). A `Pseudoknot` is not a loop: it
-  holds the loops on cycles of the loop graph, a block (biconnected
-  component) of loops joined by pairs, and which segments are strained
-  (`decomposition/pseudoknots.rs`); `Fuzzyfold::pseudoknot()`
+  loop rules until the models diverge). The loop graph
+  (`decomposition/loop_graph.rs`: a vertex per loop, an edge per pair) has
+  the pairs on cycles in its blocks (biconnected components). A loop that a
+  cycle only passes (two pairs on it) is a link of a pkstem; the loops
+  where cycles meet or close are pseudoloops, cut into arcs by the pkstem
+  ends. Blocks that share strained arcs form a `Pseudoknot`, and
+  pseudoknots that share loops a `PkLoops` (`decomposition/pseudoknots.rs` for the types,
+  `loop_decomposition.rs` for the decomposition). `Fuzzyfold::pk_loops_energy()`
   (`models/fuzzyfold.rs`) evaluates it with `PKParams`
-  (`parameters/pk_parameterset.rs`).
+  (`parameters/pk_parameterset.rs`): per pseudoknot its configurations,
+  without stacks (the general model) and with coaxial stacks
+  (`models/fuzzyfold/configurations.rs`).
 - Kinetics: `LoopTable` is built once from a `MultiPairTable`, with the
-  `NestedLoop`s of its ring decomposition; `LoopNeighbors` keeps the moves
+  `Loop`s of its loop decomposition; `LoopNeighbors` keeps the moves
   of each loop in groups (one per kind of move; the delete of a pair
   belongs to the loop outside of it) and updates the table; `SSA` keeps
   the rates by group, with the group totals in a tree, and computes again

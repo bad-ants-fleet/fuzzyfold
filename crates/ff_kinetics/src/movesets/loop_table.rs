@@ -6,16 +6,16 @@ use ff_structure::DotBracketVec;
 use ff_structure::MultiPairTable;
 use ff_energy::Base;
 use ff_energy::EnergyModel;
-use ff_energy::Gap;
 use ff_energy::NucleotideVec;
-use ff_energy::NestedLoop;
-use ff_energy::Ring;
-use ff_energy::RingDecomposition;
+use ff_energy::decomposition::Gap;
+use ff_energy::decomposition::Loop;
+use ff_energy::decomposition::EvalUnit;
+use ff_energy::LoopDecomposition;
 
 use crate::MoveSetError;
 
 
-pub(crate) type LoopEntry = (NestedLoop, i32);
+pub(crate) type LoopEntry = (Loop, i32);
 
 /// Direct storage of the loop decomposition from a structure.
 ///
@@ -86,12 +86,12 @@ impl<E: EnergyModel> LoopTable<E> {
     /// False for a hairpin with fewer unpaired bases than the model allows.
     /// Index distances rule these out, except for the hairpin through the 
     /// strand wrap of a circular strand.
-    pub(crate) fn fits(&self, l: &NestedLoop) -> bool {
+    pub(crate) fn fits(&self, l: &Loop) -> bool {
         l.hairpin_size().is_none_or(|n| n >= self.min_hairpin_size())
     }
 
-    pub(crate) fn energy_of_loop(&self, l: &NestedLoop) -> i32 {
-        self.model.energy_of_nested_loop(&self.sequence, l)
+    pub(crate) fn energy_of_loop(&self, l: &Loop) -> i32 {
+        self.model.energy_of_loop(&self.sequence, l)
             .expect("Broken energy evaluation!")
     }
 
@@ -248,11 +248,11 @@ impl<E: EnergyModel> LoopTable<E> {
         // Crossing pairs, also those that close no cycle, make a pseudoknot.
         let mut unsupported = !pairings.is_nested();
         let mut error = None;
-        pairings.for_each_ring(|r| {
+        pairings.for_each_unit(|r| {
             // Kinetics support one strand without pseudoknots: one exterior
             // loop (through the wrap for a circular strand at full length),
             // and no joint exterior loops.
-            let Ring::Loop(l) = r else {
+            let EvalUnit::Loop(l) = r else {
                 unsupported = true;
                 return;
             };
@@ -272,7 +272,7 @@ impl<E: EnergyModel> LoopTable<E> {
                 current_len = b;
             }
 
-            let loop_energy = match model.energy_of_nested_loop(&sequence, l) {
+            let loop_energy = match model.energy_of_loop(&sequence, l) {
                 Ok(en) => en,
                 Err(e) => {
                     error = Some(e);

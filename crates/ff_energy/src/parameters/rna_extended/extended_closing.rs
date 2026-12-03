@@ -1,4 +1,4 @@
-use crate::parameters::tables::ClosingParams;
+use crate::parameters::nn_parameterset::ClosingParams;
 
 pub static CLOSING_PEN37: ClosingParams = 
     /* [cl]:      AU     UA     CG     GC     GU     UG     AP     PA     IU     UI     CI     IC*/

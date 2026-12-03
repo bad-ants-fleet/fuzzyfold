@@ -1,16 +1,28 @@
 # ff_structure
 
 Nucleic acid secondary structures for [fuzzyfold](https://github.com/bad-ants-fleet/fuzzyfold):
-dot-bracket strings with pseudoknots and several strands (`DotBracketVec`),
-pair tables (`MultiPairTable`), and the closed regions and pseudoknot
-density of a structure (`ClosedRegions`).
+ - linear and circular dot-bracket strings with pseudoknots and several strands (`DotBracketVec`), 
+ - and the corresponding pair table format (`MultiPairTable`).
+Experimental support for closed regions and pseudoknot density of a structure (module `closed_regions`).
+
+Note: looking forward, fuzzyfold's algorithms shall not only work for
+single-stranded RNA folding, but also multistranded systems including circular
+molecules and pseudoknots. Thus, the simpler single-stranded representations
+used until version v0.5 were removed in v0.6. We suggest using the more general
+DotBracketVec and MultiPairTable from v0.6 with safeguards for unsupported features 
+when developing new algorithms for fuzzyfold.
+
+Note: There is currently no algorithm in fuzzyfold depending on ClosedRegions, so the
+feature may be dropped in future versions. Please discuss with the developers if you
+are using this feature and want to depend on it in future releases. 
 
 ```bash
 cargo add ff_structure
 ```
 
 ```rust
-use ff_structure::{ClosedRegions, DotBracketVec, MultiPairTable, MultiStruct};
+use ff_structure::{DotBracketVec, MultiPairTable, MultiStruct};
+use ff_structure::closed_regions::ClosedRegions;
 
 // Two strands (+), with a pseudoknot ([]).
 let db = DotBracketVec::try_from("((.[[+))..]]").unwrap();

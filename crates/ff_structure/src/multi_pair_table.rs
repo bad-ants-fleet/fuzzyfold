@@ -36,8 +36,8 @@ const STRAND_WRAP: NAIDX = NAIDX::MAX - 2;
 
 /// The pairs of a structure of one or more strands, with or without
 /// pseudoknots. This is the input of the loop decomposition and energy
-/// evaluation in `ff_energy` (`RingDecomposition`, `EnergyModel`), of the
-/// kinetics in `ff_kinetics`, and of [`ClosedRegions`](crate::ClosedRegions).
+/// evaluation in `ff_energy` (`LoopDecomposition`, `EnergyModel`), of the
+/// kinetics in `ff_kinetics`, and of [`ClosedRegions`](crate::closed_regions::ClosedRegions).
 ///
 /// Each position stores its partner, or a value reserved for unpaired 
 /// positions and the ends of strands, in two bytes. A structure has at most
@@ -154,6 +154,33 @@ impl MultiPairTable {
             }
         }
         true
+    }
+
+    /// The number of strands: one more than the strand ends before the
+    /// last position.
+    ///
+    /// ```
+    /// use ff_structure::MultiPairTable;
+    ///
+    /// let strands = |db: &str| MultiPairTable::try_from(db).unwrap().strands();
+    /// assert_eq!((strands("((..))"), strands("((..))^"), strands("((+))+..^")), (1, 1, 3));
+    /// ```
+    pub fn strands(&self) -> usize {
+        let last = self.0.len().saturating_sub(1);
+        1 + self.0[..last].iter().filter(|&&v| v == STRAND_BREAK || v == STRAND_WRAP).count()
+    }
+
+    /// The first position of the strand that holds position i; a strand
+    /// end (break or wrap) belongs to the strand it ends.
+    ///
+    /// ```
+    /// use ff_structure::MultiPairTable;
+    ///
+    /// let mpt = MultiPairTable::try_from("((+))+..^").unwrap();
+    /// assert_eq!([2, 3, 8].map(|i| mpt.strand_start(i)), [0, 3, 6]);
+    /// ```
+    pub fn strand_start(&self, i: usize) -> usize {
+        self.0[..i].iter().rposition(|&v| v == STRAND_BREAK || v == STRAND_WRAP).map_or(0, |e| e + 1)
     }
 
     /// The number of positions, strand ends included.
