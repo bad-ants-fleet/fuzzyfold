@@ -18,7 +18,7 @@ use ff_kinetics::SSA;
 mod common;
 use common::load_inputs;
 
-const LENGTHS: [usize; 3] = [100, 1000, 2500];
+const LENGTHS: [usize; 4] = [50, 100, 500, 1000];
 
 /// Every iteration starts from the same seed, so it simulates the same
 /// trajectories.

@@ -288,17 +288,16 @@ mod tests {
         ] {
             check_walk(db);
         }
-        let quarters = |s: &str| {
-            let n = s.len();
-            format!("{}&{}&{}&{}", &s[..n / 4], &s[n / 4..n / 2], &s[n / 2..3 * n / 4], &s[3 * n / 4..])
-        };
-        for len in [50, 100, 250] {
-            let path = format!("{}/benches/data/benchmark_random_structures_len{len}.vrna", env!("CARGO_MANIFEST_DIR"));
-            for db in std::fs::read_to_string(path).unwrap().lines().skip(2).step_by(3) {
-                for db in [db.to_string(), quarters(db), format!("{db}^"), format!("{}^{}", &db[..len / 2], &db[len / 2..])] {
-                    if MultiPairTable::try_from(db.as_str()).unwrap().is_nested() {
-                        check_walk(&db);
-                    }
+        // The nested benchmark sets, only in a full clone of the repository.
+        let benchmarks = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks");
+        if !benchmarks.is_dir() {
+            return;
+        }
+        for len in ["0050", "0100", "0500", "1000"] {
+            for variant in ["", "_four", "_circ", "_four_circ"] {
+                let path = benchmarks.join(format!("data/random_structures_len_{len}{variant}.na"));
+                for db in std::fs::read_to_string(path).unwrap().lines().skip(2).step_by(3) {
+                    check_walk(db);
                 }
             }
         }

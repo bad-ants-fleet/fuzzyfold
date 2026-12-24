@@ -85,21 +85,24 @@ cargo bench -p ff_energy -p ff_kinetics  # about 5 minutes
 ```
 
 Timings on a shared machine vary by 10% or more between runs. To compare
-performance, count instructions instead on the fixed, seeded workloads, and
-check that the results they print (sums of energies) are identical:
-
-```bash
-cargo build --release -p ff_energy -p ff_kinetics --examples
-valgrind --tool=callgrind target/release/examples/energy_workload pseudoknots four
-valgrind --tool=callgrind target/release/examples/kinetics_workload shifts
-```
+performance, count instructions instead on the fixed, seeded workloads
+(callgrind): `python benchmarks/instruction_counts.py`, run before and
+after a change on the same machine, prints the changes of the counts and
+any changed result (sums of energies), which must not happen. Counts
+depend on the toolchain, so the last run is kept locally
+(`benchmarks/instruction_counts.txt`, not in git). Timings (`cargo bench`)
+are still worth a look before a release and after changes to memory use
+or data layout, which instruction counts do not show.
 
 The workloads are in `benches/workloads` of each crate (built as examples,
-for a fixed path). The benchmark sets are in `crates/ff_energy/benches/data`:
-nested structures (`structures`) and pseudoknotted ones (`pseudoknots`),
-each evaluated as one strand, four strands, circular, and four strands with
-the third circular. The scripts that make them, and the runtime
-comparisons with other programs, are in `benchmarks/`.
+for a fixed path). The benchmark sets are in `benchmarks/data`, read
+directly by the tests and benches (a crate reads only its own files and
+that directory; the tests that need it pass without checking anything
+outside a full clone): nested structures (`structures`) and pseudoknotted
+ones (`pseudoknots`), each as one strand, four strands, circular, and four
+strands with the third circular (one file each), and macrostates. The
+scripts that make them, and the runtime comparisons with other programs,
+are in `benchmarks/`.
 
 Python bindings: `cd crates/ff_python && maturin develop --release`, then
 `pytest tests`.
@@ -140,10 +143,10 @@ Correctness
   extension, and that groups not listed as changed are unchanged.
 
 Performance
-- Count instructions (callgrind, see above) before and after, on the
-  workloads with the same results. Report the numbers in the commit
-  message or the CHANGELOG. Keep a change for speed only if it is
-  measurable and simple; drop it otherwise.
+- Count instructions (`benchmarks/instruction_counts.py`, see above)
+  before and after, with the same results, and report the changes in the
+  commit message. Keep a change for speed only if it is measurable and
+  simple; drop it otherwise.
 - On hot paths, prefer vectors indexed by loop index or position over hash
   maps, and plain iteration over collect-and-clone.
 

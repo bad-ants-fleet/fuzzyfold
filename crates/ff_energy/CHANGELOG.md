@@ -30,8 +30,10 @@ All notable changes to this crate will be documented in this file.
   complexes (strands minus complexes), also for strands joined by a
   pseudoknot alone.
 - check_sequence: does a structure fit a sequence?
-- Benchmark sets of pseudoknotted structures (one strand, four strands,
-  circular) and workloads for instruction counts.
+- Benchmark sets (from `benchmarks/data`, new random sequences) of nested
+  and pseudoknotted structures, one file per variant (one strand, four
+  strands, circular, four strands with the third circular), and workloads
+  for instruction counts.
 
 ### Changed
 - EnergyModel works on the units of the new decomposition

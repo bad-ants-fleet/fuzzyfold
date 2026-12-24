@@ -17,6 +17,6 @@ ff_energy.workspace = true
 ff_kinetics.workspace = true
 rand.workspace = true
 rustc-hash.workspace = true
-pyo3 = { version = "0.30", features = ["extension-module", "abi3-py310"] }
+pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py310"] }
 rayon.workspace = true
 

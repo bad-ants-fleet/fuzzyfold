@@ -11,3 +11,4 @@
 __pycache__/
 /crates/ff_python/python/fuzzyfold/*.so
 runtimes/
+/benchmarks/instruction_counts.txt

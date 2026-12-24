@@ -2,19 +2,23 @@
 """Wall-clock runtimes of simulations on the nested benchmark sets.
 
 Each configuration is one call of a simulator, run once per structure of
-the set benchmark_random_structures_len{L}.vrna (crates/ff_energy/
-benches/data), from that structure, for a simulated time T. Every
-combination of configuration, T and L is written to its own file,
+the set random_structures_len_<L>.na (benchmarks/data, the length in four
+digits), from that structure, for a simulated time T. Every combination of
+configuration, T and L is written to its own file,
 runtimes/<configuration>/t<T>_len<L>.csv, once all its runs are done:
 running a combination again replaces its file, and combinations can run
 in parallel (e.g. one process each, to keep the machine under constant
-load). plot_runtimes.py plots them.
+load). runtime_benchmark_plotting.py plots them.
 
     python benchmarks/runtime_benchmark.py ff --t-end 1000 --lengths 250
     python benchmarks/runtime_benchmark.py ff kinfold --t-end 10 100 --lengths 50 100
 
-The programs must be in the PATH. Times are in units of 1/k0 (k0 = 1, the
-unit of Kinfold).
+Configurations: ff (fuzzyfold with the model of ViennaRNA, the landscape
+of Kinfold), ff_3w, ff_4w, ff_shifts (with shift moves), ff_default (the
+default model), ff_cotr (co-transcriptional) and kinfold. Every row of a
+result has the command line and the version of the program. The programs
+must be in the PATH. Times are in units of 1/k0 (k0 = 1, the unit of
+Kinfold).
 """
 
 import argparse
@@ -26,7 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-DATA = Path(__file__).resolve().parent.parent / "crates" / "ff_energy" / "benches" / "data"
+DATA = Path(__file__).resolve().parent / "data"
 
 # fuzzyfold with the model of ViennaRNA (Turner 2004, dangles on both
 # sides), the landscape of Kinfold.
@@ -51,7 +55,7 @@ CONFIGURATIONS = {
 
 def records(length):
     """(sequence, structure) of each entry of a benchmark set."""
-    lines = (DATA / f"benchmark_random_structures_len{length}.vrna").read_text().splitlines()
+    lines = (DATA / f"random_structures_len_{length:04}.na").read_text().splitlines()
     return [(lines[k + 1], lines[k + 2]) for k in range(0, len(lines), 3)]
 
 

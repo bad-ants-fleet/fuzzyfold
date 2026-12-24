@@ -4,15 +4,16 @@ use std::io::BufRead;
 use ff_structure::MultiPairTable;
 use ff_energy::NucleotideVec;
 
-/// The path of a file in benches/data.
+/// The path of a file in benchmarks/data (of a full clone of the repository).
 pub fn data(file: &str) -> String {
-    format!("{}/benches/data/{}", env!("CARGO_MANIFEST_DIR"), file)
+    format!("{}/../../benchmarks/data/{}", env!("CARGO_MANIFEST_DIR"), file)
 }
 
-/// The sequences and structures of benchmark_random_structures_len{len}.vrna.
+/// The sequences and structures of random_structures_len_{len:04}.na.
 pub fn load_inputs(len: usize) -> Vec<(NucleotideVec, MultiPairTable)> {
-    let path = data(&format!("benchmark_random_structures_len{len}.vrna"));
-    let file = std::fs::File::open(&path).expect("Cannot open input file");
+    let path = data(&format!("random_structures_len_{len:04}.na"));
+    let file = std::fs::File::open(&path)
+        .unwrap_or_else(|e| panic!("{path}: {e} (needs a full clone of the repository)"));
     let lines: Vec<String> = std::io::BufReader::new(file).lines()
         .map(|l| l.unwrap())
         .collect();

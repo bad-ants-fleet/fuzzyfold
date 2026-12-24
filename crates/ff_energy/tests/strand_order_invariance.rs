@@ -7,14 +7,8 @@ use ff_structure::{MultiPairTable, MultiStruct};
 use ff_energy::{Fuzzyfold, EnergyModel, NucleotideVec};
 use ff_energy::decomposition::{Gap, EvalUnit, LoopDecomposition};
 
-/// A tiny deterministic generator, to keep the test free of dependencies.
-struct Lcg(u64);
-impl Lcg {
-    fn below(&mut self, m: usize) -> usize {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        ((self.0 >> 33) as usize) % m
-    }
-}
+mod common;
+use common::{Lcg, permutations};
 
 /// A complex: strands of bases, and pairs between (strand, index) positions.
 struct Complex {
@@ -76,19 +70,6 @@ impl Complex {
         }
         (seq, mpt)
     }
-}
-
-fn permutations(n: usize) -> Vec<Vec<usize>> {
-    if n == 1 { return vec![vec![0]]; }
-    let mut out = Vec::new();
-    for p in permutations(n - 1) {
-        for k in 0..n {
-            let mut q = p.clone();
-            q.insert(k, n - 1);
-            out.push(q);
-        }
-    }
-    out
 }
 
 #[test]
