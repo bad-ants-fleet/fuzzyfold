@@ -152,8 +152,9 @@ impl Pseudoloop {
 /// pieces.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pseudostem {
-    /// The number of pairs.
-    pub pairs: usize,
+    /// Its pairs (i, j), i < j, in order from `ends[0]` to `ends[1]`;
+    /// around a ring from the pair where its walk starts.
+    pub pairs: Vec<(usize, usize)>,
     /// Its end pairs (i, j), i < j; one pair is both ends of a stem of one
     /// pair. For a ring, its pairs with the lowest and the highest 5' base.
     pub ends: [(usize, usize); 2],
@@ -375,7 +376,7 @@ impl LoopGraph {
                 .unwrap();
             out[x].pseudostems.push(self.walk_pseudostem(mpt, pk_of, pseudoloops, k, start));
         }
-        debug_assert_eq!(out.iter().flat_map(|u| &u.pseudostems).map(|s| s.pairs).sum::<usize>(),
+        debug_assert_eq!(out.iter().flat_map(|u| &u.pseudostems).map(|s| s.pairs.len()).sum::<usize>(),
             self.block.iter().flatten().count(), "Every pair on a cycle is in one pseudostem.");
         out
     }
@@ -404,7 +405,7 @@ impl LoopGraph {
             if pseudoloops[w].contains(&k) {
                 let (pieces, hinges) = pieces(links, false);
                 let ends = [pairs[0], pairs[pairs.len() - 1]];
-                return Pseudostem { pairs: pairs.len(), ends, at: [Some(start), Some((w, u))], hinges, pieces };
+                return Pseudostem { pairs, ends, at: [Some(start), Some((w, u))], hinges, pieces };
             }
             // A link of k: its two pairs of k, a < b.
             let mut of_k = (0..self.loops[w].pairs().len())
@@ -415,7 +416,7 @@ impl LoopGraph {
             if (w, next) == start {
                 let (pieces, hinges) = pieces(links, true);
                 let ends = [*pairs.iter().min().unwrap(), *pairs.iter().max().unwrap()];
-                return Pseudostem { pairs: pairs.len(), ends, at: [None; 2], hinges, pieces };
+                return Pseudostem { pairs, ends, at: [None; 2], hinges, pieces };
             }
             at = (w, next);
         }
@@ -554,7 +555,7 @@ mod tests {
     fn pseudostems(db: &str) -> Vec<((usize, usize), usize)> {
         let r = unit(db);
         let mut stems: Vec<_> = r.pseudostems.iter()
-            .map(|s| (s.ends[0].min(s.ends[1]), s.pairs)).collect();
+            .map(|s| (s.ends[0].min(s.ends[1]), s.pairs.len())).collect();
         stems.sort();
         stems
     }
@@ -582,7 +583,9 @@ mod tests {
         // and the bulge of 10. Around the ring after the bulge of 10: (8, 12)
         // and (9, 11), the bulge of 5, then (5, 25) to (7, 23).
         let hinges = vec![[Some((0, 0)), Some((5, 0))], [Some((10, 0)), Some((0, 0))]];
-        let ring = Pseudostem { pairs: 5, ends: [(5, 25), (9, 11)], at: [None; 2], hinges, pieces: vec![2, 3] };
+        // The walk starts at the first pair.
+        let pairs = vec![(5, 25), (6, 24), (7, 23), (8, 12), (9, 11)];
+        let ring = Pseudostem { pairs, ends: [(5, 25), (9, 11)], at: [None; 2], hinges, pieces: vec![2, 3] };
         assert_eq!(r.pseudostems, [ring]);
     }
 
@@ -590,7 +593,7 @@ mod tests {
     fn pieces_along_a_pseudostem() {
         // S1: 3 pairs, an interior loop of 3 x 5 (a hinge), 5 pairs.
         let r = unit(".(((...(((((....[[[[))))).....)))...]]]].");
-        let s1 = r.pseudostems.iter().find(|s| s.pairs == 8).unwrap();
+        let s1 = r.pseudostems.iter().find(|s| s.pairs.len() == 8).unwrap();
         let expected = if s1.ends[0] == (1, 32) { vec![3, 5] } else { vec![5, 3] };
         assert_eq!((&s1.pieces, &s1.hinges), (&expected, &vec![[Some((5, 0)), Some((3, 0))]]));
     }
@@ -608,7 +611,7 @@ mod tests {
         // A pseudostem of one pair: both its ends are the same pair, seen from
         // its two sides; the hairpin in the strained segment is a branch.
         let r = unit("(((..[..)))..[..]]");
-        let pairs: Vec<_> = r.pseudostems.iter().map(|s| s.pairs).collect();
+        let pairs: Vec<_> = r.pseudostems.iter().map(|s| s.pairs.len()).collect();
         assert_eq!(pairs, [3, 1]);
         assert_eq!(r.pseudostems[1].ends, [(5, 17), (5, 17)]);
     }
@@ -712,7 +715,7 @@ mod tests {
         let lone = "..((([[[...{{.((...)).{{...]]])))..+.}}}}.";
         let r = unit(lone);
         assert_eq!(r.count(), 1);
-        assert_eq!((shapes(&r), r.pseudostems[0].pairs, loops(&r)), (vec![(vec![2, 2], 1)], 4, vec![0]));
+        assert_eq!((shapes(&r), r.pseudostems[0].pairs.len(), loops(&r)), (vec![(vec![2, 2], 1)], 4, vec![0]));
         assert!(matches!(r.pseudoloops[0].traced.gap(), Gap::Open { .. }));
         // The same with an interior loop for the multiloop: the same
         // decomposition.

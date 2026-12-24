@@ -1,8 +1,9 @@
-#!/usr/bin/bash
+#!/usr/bin/env bash
 
 # Reproduce results -- ViennaRNA-v2.7.0, barriers-v1.7.0, DrTransformer-v1.0
 
-## Generate rate matrix
+## Generate rate matrix (dld1.bar and rates.out are included; the line
+## below makes them again)
 #tail -n 1 ../dld1.na | RNAsubopt -s -e 15 | barriers --minh 4 --max 6 --rates > dld1.bar
 
 ## Simulate rate matrix (using DrSimulate from DrTransformer)

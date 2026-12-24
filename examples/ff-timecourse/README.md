@@ -2,13 +2,17 @@
 `ff-timecourse` performs multiple stochastic folding simulations in parallel and
 merges them into a time course. This time course then contains the occupancy
 of predefined macro-states over time. The simulation starts at a provided starting
-structure. If the strating structure is shorter than the corresponding sequence,
-co-transcriptonal trajectories are simulated and the parameter `--t-ext` must be 
-provided. Note that `ff-timecourse` collects data at specific time points. 
- 
+structure. If the starting structure is shorter than the corresponding sequence,
+co-transcriptional trajectories are simulated and the parameter `--t-ext` must be
+provided. Note that `ff-timecourse` collects data at specific time points.
+
+
+Note: To reproduce the analysis below exactly, also provide the following energy
+model specifications to commandline calls: `--model viennarna`.
+
 ## Input files
 
-The file `dld1_lm3.na` contains a designed RNA sequence together with 
+The file `dld1_lm3.na` contains a designed RNA sequence together with
 an initial conformation:
 
 ```fasta
@@ -48,7 +52,9 @@ Here:
 - The remaining lines list all **secondary structures** that belong to this macro-state. Note: Information after the secondary
 structures, like corresponding free energies, are discarded. All structures are re-evaluated upon construction of the macro-state.
 
-Note that the starting structure from `dld1_lm3.na` is part of this macro-state.
+Note that the starting structure from `dld1_lm3.na` is part of this
+macro-state. To generate macro-states by landscape exploration around a
+starting structure, see [`ff-explore`](../ff-explore/README.md).
 
 ---
 
@@ -74,13 +80,14 @@ ff-timecourse --help
 ```
 
 During execution, the program prints simulation parameters to `STDOUT`,
-displays a **progress bar**, and finally reports the results in different output 
-file formats: 
+displays a **progress bar**, and finally reports the results in different output
+file formats:
  - dld1_lm3_t1.tln: The time course (macrostate counts) that gets reloaded when another run is performed.
  - dld1_lm3_t1.nxy: The simulation result in nxy format (for custom plotting).
  - dld1_lm3_t1.svg: A default SVG plot of the simulation results.
 
-For publication plots, use the Python package (`crates/ff_python`):
+For publication plots, use the Python package (`crates/ff_python`, with
+matplotlib: `pip install "fuzzyfold[plot]"`):
 `python -m fuzzyfold.plotting dld1_lm3_t1.tln` (with error bands).
 
 ---
@@ -90,8 +97,8 @@ For publication plots, use the Python package (`crates/ff_python`):
 To reduce statistical noise in ensemble dynamics, you may want to perform
 **many more trajectories**, potentially for longer time periods.  You can
 *accumulate results incrementally* by reloading existing time courses.
-In fact, this happens **automatically**, if a `*.tln` file exists that 
-matches your `--output name`. Note, time courses can only be merged, if the 
+In fact, this happens **automatically**, if a `*.tln` file exists that
+matches your `--output name`. Note, time courses can only be merged, if the
 output times do not change between calls!
 
 For example:
@@ -107,8 +114,10 @@ Running the same command again will automatically reload the file, add another
 Try it! This is the recommended way to extend your simulation dataset without
 restarting from scratch.
 
-An output file from $20 000$ aggregated simulations is shown below. Note that default parameters
-may change over time, which may lead to different visualization or even dynamics.
+An output file from $20 000$ aggregated simulations (with `--model viennarna`) is shown below.
 
 ![Timecourse plot](result_dld1_lm3_t1.svg)
 
+## Python exports
+A Python version `ff_timecourse.py` is provided to illustrate the same analysis using the Python interface
+(with `--params rna_turner_2004` in place of `--model viennarna`).

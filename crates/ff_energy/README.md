@@ -5,14 +5,14 @@ Nearest neighbor free energies of nucleic acid secondary structures for
 parameter sets Turner 2004, Andronescu 2007, Mathews 2004 (DNA) and an
 extended RNA set. Two models:
 
-- `ViennaRNA`: the model of ViennaRNA 2.6 (as `RNAeval -d2`), for
+- `ViennaRNA`: the model of ViennaRNA 2.8 (as `RNAeval -d2`), for
   structures without pseudoknots, of one or more strands, or one circular
   strand.
 - `Fuzzyfold`: the model of fuzzyfold, preliminary and under development.
   The loops of `ViennaRNA`, and in addition: pseudoknots (with parameters
   that are not yet published), circular strands together with other
-  strands or with pseudoknots, and a cost for the open circle (the
-  initiation of a hairpin loop of its ring; 0 in ViennaRNA).
+  strands or with pseudoknots, and its own cost for the open circle (the
+  initiation of a hairpin loop of its ring; 3/2 RT ln(n) in ViennaRNA 2.8).
   `Fuzzyfold::default()` uses the extended RNA parameters, `ViennaRNA`
   Turner 2004.
 
@@ -33,7 +33,7 @@ use ff_energy::parameters::RNA_TURNER_2004;
 let seq = NucleotideVec::try_from_rna("GGGGAAACCCC").unwrap();
 let hairpin = MultiPairTable::try_from("((((...))))").unwrap();
 
-// ViennaRNA 2.6, Turner 2004 at 37 C: -4.50 kcal/mol, as RNAeval -d2.
+// ViennaRNA 2.8, Turner 2004 at 37 C: -4.50 kcal/mol, as RNAeval -d2.
 let vrna = ViennaRNA::default();
 assert_eq!(vrna.energy_of_structure(&seq, &hairpin).unwrap(), -450);
 

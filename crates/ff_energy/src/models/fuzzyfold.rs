@@ -25,8 +25,8 @@ mod configurations;
 /// The energy model of fuzzyfold: the loops of [`ViennaRNA`], pseudoknots
 /// with `PKParams`, and structures of several strands independent of the
 /// order of the strands. The open circle costs the initiation of a hairpin
-/// loop of its ring (0 in ViennaRNA). This is the model under development; 
-/// `ViennaRNA` stays as it is.
+/// loop of its ring (3/2 RT ln(n) in ViennaRNA 2.8). This is the model
+/// under development; `ViennaRNA` stays as it is.
 ///
 /// ```
 /// use ff_structure::MultiPairTable;
@@ -858,10 +858,10 @@ mod tests {
         assert_eq!(energy(100).unwrap(), 897);
         assert_eq!(energy(5).unwrap(), 540);
         assert!(matches!(energy(4), Err(EnergyError::HairpinTooSmall { size: 2, min: 3 })));
-        // ViennaRNA keeps the open circle at 0.
+        // ViennaRNA 2.8: 3/2 RT ln(n).
         let vrna = ViennaRNA::default();
         assert_eq!(vrna.energy_of_structure(&NucleotideVec::try_from_rna("AAAAAAAAAA^").unwrap(),
-            &MultiPairTable::try_from("..........^").unwrap()).unwrap(), 0);
+            &MultiPairTable::try_from("..........^").unwrap()).unwrap(), 213);
     }
 
     #[test]

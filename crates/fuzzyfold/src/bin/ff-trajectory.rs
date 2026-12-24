@@ -71,7 +71,6 @@ fn main() -> Result<()> {
                 Err(e) => return Err(anyhow::anyhow!("{e} (or use --t-ext?)")),
             }
         };
-    cli.energy.warn_circular(&sequence);
 
     let pairings = MultiPairTable::try_from(&structure)?;
     if let Some(h) = header {

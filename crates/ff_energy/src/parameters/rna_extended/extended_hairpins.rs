@@ -58,7 +58,7 @@ pub static COLLECTED_TRILOOPS_EN37: &[LoopEntry] = &[
     loop_entry!(b"GAAAU", 510), /* 637 in Thulasi et al. 2010, Giese et al. 1998 */
 
     loop_entry!(b"CAACG", 680), /* Turner et al. 2004 */
-    loop_entry!(b"CUUAC", 690), /* Turner et al. 2004 */
+    loop_entry!(b"GUUAC", 690), /* Turner et al. 2004 */
 ];
 
 pub static COLLECTED_TRILOOPS_ENTH: &[LoopEntry] = &[
@@ -92,7 +92,7 @@ pub static COLLECTED_TRILOOPS_ENTH: &[LoopEntry] = &[
     loop_entry!(b"GAAAU",   330), /* Thulasi et al. 2010, Giese et al. 1998 */
 
     loop_entry!(b"CAACG",  2370), /* Turner et al. 2004 */
-    loop_entry!(b"CUUAC",  1080), /* Turner et al. 2004 */
+    loop_entry!(b"GUUAC",  1080), /* Turner et al. 2004 */
 ];
 
 pub static COLLECTED_TETRALOOPS_EN37: &[LoopEntry] = &[

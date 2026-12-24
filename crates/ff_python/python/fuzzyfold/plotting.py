@@ -441,8 +441,8 @@ def _plot_log(time, series, title, ylim, xlim, style, fig_h, xlabel, ylabel,
         raise ValueError(f"xmax ({t_max}) must be > xmin ({t_min})")
 
     fig, ax = plt.subplots(figsize=(style.fig_w, fig_h))
+    ax.set_xlim(t_min, t_max)  # before the log scale, not to scale the default 0..1
     ax.set_xscale("log")
-    ax.set_xlim(t_min, t_max)
     ax.set_ylim(*ylim)
     _log_minor(ax, enabled=log_ticks is None)
     ax.tick_params(labelsize=style.ticks)
@@ -490,8 +490,8 @@ def _plot_split(time, series, title, ylim, xlim, t_sep, split_pos, lin_ticks,
         ax.tick_params(labelsize=style.ticks)
     ax_lin.set_xlim(t_min, t_sep)
     ax_lin.spines["right"].set_visible(False)
+    ax_log.set_xlim(t_sep, t_max)  # before the log scale, not to scale the default 0..1
     ax_log.set_xscale("log")
-    ax_log.set_xlim(t_sep, t_max)
     _log_minor(ax_log, enabled=log_ticks is None)
     ax_log.spines["left"].set_visible(False)
     ax_log.yaxis.set_tick_params(left=False, right=False)
@@ -566,14 +566,13 @@ def _plot_split(time, series, title, ylim, xlim, t_sep, split_pos, lin_ticks,
 def main(argv=None):
     p = argparse.ArgumentParser(
         prog="python -m fuzzyfold.plotting",
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
         description="Plot macrostate occupancies over time from .tln or .nxy files.")
     p.add_argument("inputs", nargs="+", metavar="FILE",
                    help="a .nxy file, or .tln files (merged)")
     p.add_argument("-o", "--output", default=None, metavar="BASE",
                    help="output file name without extension (default: the first input)")
     p.add_argument("-f", "--formats", nargs="+", default=["pdf"], metavar="FMT",
-                   help="output formats: pdf, svg, png, ..., show")
+                   help="output formats: pdf, svg, png, ..., show (default: pdf)")
     p.add_argument("--merged", default=None, metavar="FILE",
                    help="also write the merged .tln inputs to this .tln or .nxy file")
     p.add_argument("--t-sep", type=float, default=None, metavar="T",
@@ -588,25 +587,26 @@ def main(argv=None):
     p.add_argument("--seq-length", type=int, default=None, metavar="N",
                    help="full sequence length")
     p.add_argument("--start-length", type=int, default=None, metavar="N",
-                   help="sequence length at time 0 (default 1)")
+                   help="sequence length at time 0 (default: 1)")
     p.add_argument("--ext-every", type=int, default=10, metavar="N",
-                   help="label every N-th sequence length")
+                   help="label every N-th sequence length (default: %(default)s)")
     p.add_argument("--ext-label", default="sequence length [nt]", metavar="STR")
     p.add_argument("--title", default="", metavar="STR")
     p.add_argument("--plim", type=float, default=1e-2,
-                   help="minimum peak occupancy to plot a series")
+                   help="minimum peak occupancy to plot a series (default: %(default)s)")
     p.add_argument("--labels", nargs="+", default=None, metavar="NAME",
                    help="series first in the legend, in this order, always plotted")
     p.add_argument("--labels-strict", action="store_true",
                    help="only --labels get a color and a legend entry")
     p.add_argument("--split-pos", type=float, default=0.5, metavar="FRAC",
-                   help="fraction of the width for the linear panel")
+                   help="fraction of the width for the linear panel (default: %(default)s)")
     p.add_argument("--lin-ticks", type=int, default=None, metavar="N",
                    help="number of evenly spaced ticks on the linear axis")
     p.add_argument("--log-ticks", type=int, default=None, metavar="N",
                    help="number of ticks on the log axis, evenly spaced in log space")
     p.add_argument("--rescale", type=float, default=1.0, metavar="FACTOR",
-                   help="multiply all times (also --t-sep and --t-ext) by this factor")
+                   help="multiply all times (also --t-sep and --t-ext) by this factor "
+                        "(default: %(default)s)")
     p.add_argument("--xlabel", default="time [s]", metavar="STR")
     p.add_argument("--ylabel", default="occupancy", metavar="STR")
     p.add_argument("--xlim", nargs=2, type=float, default=None, metavar=("XMIN", "XMAX"),
@@ -617,7 +617,8 @@ def main(argv=None):
                         "'best' log only)")
     defaults = Style()
     p.add_argument("--fig-w", type=float, default=defaults.fig_w, metavar="INCHES",
-                   help="figure width; line widths scale with it, font sizes do not")
+                   help="figure width; line widths scale with it, font sizes do not "
+                        "(default: %(default)s)")
     p.add_argument("--title-size", type=float, default=defaults.title, metavar="PT")
     p.add_argument("--label-size", type=float, default=defaults.labels, metavar="PT")
     p.add_argument("--legend-size", type=float, default=defaults.legend, metavar="PT")

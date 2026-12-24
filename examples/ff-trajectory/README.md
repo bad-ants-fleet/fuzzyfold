@@ -1,5 +1,8 @@
 # Single RNA folding trajectories from stochastic simulations
 
+Note: To reproduce the analysis below exactly, also provide the following energy
+model specifications to commandline calls: `--model viennarna`.
+
 ## Overview
 
 The program `ff-trajectory` simulates **individual folding trajectories** of
@@ -9,10 +12,10 @@ energies and transition times.
 
 ---
 
-## Using EVAL input
+## Starting from a structure
 
-You can start a trajectory simulation from a predefined **EVAL file**, which
-contains an optional FASTA-header, a sequence and an initial structure.
+You can start a trajectory simulation from a FASTA-like **`.na` file**, which
+contains an optional header, a sequence and an initial structure.
 
 For example, the file `dld1_lm3.na` specifies a molecule in a particular
 starting conformation:
@@ -30,7 +33,7 @@ cat dld1_lm3.na | ff-trajectory --k0 1.0 --t-end 50
 ```
 
 The simulation continues until **time = 50** arbitrary time units. Removing the
-`--k0 1.0` option gives an approximate conversion to wall-clock time. Note 
+`--k0 1.0` option gives an approximate conversion to wall-clock time. Note
 that there are more options to turn on different move sets and switch
 rate models! All visited structures are printed with their energies and
 transition times.
@@ -42,12 +45,13 @@ transition times.
 For a quick test, you can generate a random RNA sequence and simulate its trajectory in one command:
 
 ```bash
-ff-randseq -l 50 --eval | ff-trajectory 
+ff-randseq -l 50 --eval | ff-trajectory
 ```
 
-This creates a random 50-nt sequence, the flag `--eval` appends the open chain
-configuration and thus turn the output into a valid `EVAL` format. Then,
-`ff-trajectory` generates a stochastic folding trajectory.
+This creates a random 50-nt sequence; the flag `--eval` appends the open
+chain structure, which turns the output into valid input for
+`ff-trajectory`. Then, `ff-trajectory` generates a stochastic folding
+trajectory.
 
 ---
 

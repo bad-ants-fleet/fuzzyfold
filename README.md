@@ -24,7 +24,7 @@ workflows.
   parameterization
 - Ensemble-level occupancy analysis via aggregation of parallel trajectories
 - Co-transcriptional folding trajectories
-- Energy evaluation compatible with ViennaRNA 2.6 (`ViennaRNA`, as
+- Energy evaluation compatible with ViennaRNA 2.8 (`ViennaRNA`, as
   `RNAeval -d2`), of one or more strands, or one circular strand
 - Thermodynamic parameters: RNA (Turner 2004), DNA (Mathews 2004, from
   RNAstructure), extended sets including modification parameters and
@@ -35,6 +35,34 @@ workflows.
 - Pure Rust workspace: straightforward installation via `cargo`, reproducible
   builds, no external runtime dependencies
 - Python bindings for rapid prototyping and custom analysis workflows
+
+## Energy models
+
+There are two energy models: `--model viennarna` and `--model fuzzyfold`
+(the default) of the command-line tools, `ViennaRNA` and `Fuzzyfold` in the
+libraries and the Python bindings.
+
+- `viennarna`: the model of ViennaRNA 2.8 (as `RNAeval -d2`), for
+  structures without pseudoknots, of one or more strands, or one circular
+  strand. Default parameters: Turner 2004 (`--rna turner2004`).
+- `fuzzyfold`: the model of fuzzyfold, under development. Default
+  parameters: Turner 2004 with additional special hairpins and parameters
+  for modified bases (`--rna turner2004ext`, see
+  [ff_energy](crates/ff_energy/) for the sources).
+
+In version 0.6.0, with the same parameters, both models give the same
+energy for any structure without pseudoknots that both evaluate, except
+for the open circle (a circular strand without pairs, the reference state
+of a circle). Structured circles have the same energy in both models.
+ViennaRNA 2.8 charges an open circle of n bases 3/2 RT ln(n). Fuzzyfold
+charges it as a hairpin loop of the same ring, with a backbone link in
+place of the closing pair: the initiation of a hairpin with n - 2
+unpaired bases.
+
+Only `fuzzyfold` evaluates pseudoknots (a preliminary model, with
+parameters that are not yet published) and circular strands together with
+other strands or with pseudoknots. The kinetic simulations have no moves
+for pseudoknots yet, and simulate a circular strand alone.
 
 ## Installation
 

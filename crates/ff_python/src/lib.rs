@@ -10,9 +10,7 @@ pub mod kinetics_exports;
 fn _fuzzyfold(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<energy_exports::Fuzzyfold>()?;
     m.add_class::<energy_exports::ViennaRNA>()?;
-    m.add_function(wrap_pyfunction!(energy_exports::stems, m)?)?;
     m.add_function(wrap_pyfunction!(energy_exports::units, m)?)?;
-    m.add_function(wrap_pyfunction!(energy_exports::pseudostems, m)?)?;
     m.add_function(wrap_pyfunction!(structure_exports::partners, m)?)?;
     m.add_function(wrap_pyfunction!(structure_exports::pairs, m)?)?;
     m.add_function(wrap_pyfunction!(structure_exports::normalize, m)?)?;

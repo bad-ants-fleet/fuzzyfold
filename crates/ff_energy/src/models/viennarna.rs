@@ -13,7 +13,7 @@ use crate::decomposition::Pseudoknots;
 use crate::decomposition::Gap;
 use crate::decomposition::Loop;
 
-/// The energy model of ViennaRNA 2.6 with its standard settings (dangles on
+/// The energy model of ViennaRNA 2.8 with its standard settings (dangles on
 /// both sides, special hairpins, `RNAeval -d2`), for any of the parameter
 /// sets in [`crate::parameters`]. Pseudoknots are not supported. Its loop
 /// energies are shared with [`crate::Fuzzyfold`] until the models diverge.
@@ -585,6 +585,14 @@ impl EnergyTerms for ViennaRNA {
 }
 
 impl ViennaRNA {
+    /// The open circle of n bases, as ViennaRNA 2.8 (`circ_penalty`):
+    /// 3/2 RT ln(n), with the gas constant and rounding of ViennaRNA.
+    fn open_circle(&self, n: usize) -> i32 {
+        const VRNA_GAS_CONSTANT: f64 = 0.00198717; // kcal/(mol K)
+        let kt = 100.0 * VRNA_GAS_CONSTANT * (self.temperature + ZERO_CELSIUS_KELVIN);
+        (1.5 * kt * (n as f64).ln() + 0.5) as i32
+    }
+
     /// The energy of a loop, its parts to `note`. Without the duplex
     /// initiation of a loop that joins two strands: it is a term of the
     /// complexes (see `EnergyModel::energy_of_complex_initiations`). The
@@ -602,7 +610,11 @@ impl ViennaRNA {
                 _ => self.multibranch(l.segments(sequence), note),
             },
             Gap::Open { .. } => self.exterior(l.segments(sequence), note),
-            Gap::Wrap { .. } if pairs.is_empty() => Ok(0), // The open circle.
+            Gap::Wrap { last, first } if pairs.is_empty() => {
+                let e = self.open_circle(last - first + 1);
+                note(format_args!("open circle {}", last - first + 1), e);
+                Ok(e)
+            }
             Gap::Wrap { .. } => {
                 match l.segments(sequence).collect::<Vec<_>>().as_slice() {
                     [hairpin] => self.hairpin(hairpin, note),
@@ -972,11 +984,13 @@ mod tests {
     
     #[test]
     fn test_circular_evaluations() {
-        // Energies of ViennaRNA 2.6.4 for circular RNA (RNAeval -c). The
+        // Energies of ViennaRNA 2.8.0 for circular RNA (RNAeval -c). The
         // exterior loop of the circle is the loop through the strand wrap.
         let model = ViennaRNA::default();
-        // The open circle.
-        assert_eos!(model, "ACGUACGU^", "........^", 0);
+        // The open circle: 3/2 RT ln(n).
+        assert_eos!(model, "ACGUACGU^", "........^", 192);
+        assert_eos!(model, format!("{}^", "ACGU".repeat(25)).as_str(),
+                           format!("{}^", ".".repeat(100)).as_str(), 426);
         // Hairpins through the wrap, the first with the special hairpin CUUCGG.
         assert_eos!(model, "CGGGACAAAAGUCCUU^", "..((((....))))..^", -10);
         assert_eos!(model, "ACGCUGUCUGAGACUAGAAGACAGAUAGU^", "...((((((.........)))))).....^", -180);

@@ -14,6 +14,8 @@ use ff_structure::MultiPairTable;
 use ff_energy::NucleotideVec;
 use ff_energy::check_sequence;
 use ff_energy::Fuzzyfold;
+use ff_energy::ViennaRNA;
+use ff_energy::Model;
 use ff_kinetics::SSA;
 use ff_kinetics::MoveTypes;
 use ff_kinetics::Arrhenius;
@@ -21,20 +23,34 @@ use ff_kinetics::MoveSet;
 use ff_kinetics::LoopNeighbors;
 use ff_kinetics::enum_neighbors::enumerate_neighbors;
 use ff_kinetics::MacrostateRegistry;
+use ff_kinetics::{write_macrostate_header, write_macrostate_structure};
 use ff_kinetics::timecourse::Timecourse;
 use ff_kinetics::ensemble::{Ensemble, State};
 use crate::energy_exports::thermo_params;
 use ff_kinetics::OutputTimes;
 use ff_kinetics::extension_schedule;
 
-fn resolve_energy_model(params: &str, celsius: f64) -> PyResult<(Fuzzyfold, bool)> {
-    let (thermo, is_rna) = thermo_params(params)?;
-    Ok((Fuzzyfold::from_thermo_params(thermo, celsius), is_rna))
+/// The energy model by name, "fuzzyfold" or "viennarna" (as --model of the
+/// command-line tools), with its default parameters unless given:
+/// rna_extended and rna_turner_2004.
+fn resolve_energy_model(model: &str, params: Option<&str>, celsius: f64) -> PyResult<(Model, bool)> {
+    match model {
+        "fuzzyfold" => {
+            let (thermo, is_rna) = thermo_params(params.unwrap_or("rna_extended"))?;
+            Ok((Model::Fuzzyfold(Fuzzyfold::from_thermo_params(thermo, celsius)), is_rna))
+        }
+        "viennarna" => {
+            let (thermo, is_rna) = thermo_params(params.unwrap_or("rna_turner_2004"))?;
+            Ok((Model::ViennaRNA(ViennaRNA::from_thermo_params(thermo, celsius)), is_rna))
+        }
+        _ => Err(PyValueError::new_err(format!(
+            "Unknown energy model '{model}'. Valid options are: 'fuzzyfold', 'viennarna'."))),
+    }
 }
 
 #[pyclass]
 pub struct Simulator {
-    energy_model: Arc<Fuzzyfold>,
+    energy_model: Arc<Model>,
     rate_model: Arrhenius,
     is_rna: bool,
 }
@@ -44,22 +60,25 @@ pub struct Simulator {
 impl Simulator {
     #[new]
     #[pyo3(signature = (
-        params = "rna_extended",
+        params=None,
         celsius=37.0,
         k0=1e5,
         k3ws=0.0,
         k4ws=0.0,
         k_atoi=0.0,
+        *,
+        model="fuzzyfold",
     ))]
     fn new(
-        params: &str,
+        params: Option<&str>,
         celsius: f64,
         k0: f64,
         k3ws: f64,
         k4ws: f64,
         k_atoi: f64,
+        model: &str,
     ) -> PyResult<Self> {
-        let (energy_model, is_rna) = resolve_energy_model(params, celsius)?;
+        let (energy_model, is_rna) = resolve_energy_model(model, params, celsius)?;
 
         if k0 < 0.0 || k3ws < 0.0 || k4ws < 0.0 || k_atoi < 0.0 {
             return Err(PyValueError::new_err(
@@ -107,6 +126,10 @@ impl Simulator {
             times=None,
             num_sims=100,
             output=None,
+            t_end=None,
+            t_lin=None,
+            t_log=None,
+            t_sep=None,
    ))]
    fn simulate_ensemble(
        &self,
@@ -117,8 +140,13 @@ impl Simulator {
        times: Option<Vec<f64>>,
        num_sims: usize,
        output: Option<PathBuf>,
+       t_end: Option<f64>,
+       t_lin: Option<usize>,
+       t_log: Option<usize>,
+       t_sep: Option<f64>,
    ) -> PyResult<Vec<(f64, FxHashMap<String, usize>)>> {
        let (sequence, start_pt, num_ext) = parse_inputs(self, sequence, start)?;
+       let times = deprecated_times(py, self, times, t_ext, num_ext, t_end, t_lin, t_log, t_sep)?;
        let output_times = output_times(times, t_ext, num_ext)?;
        let schedule = extension_schedule(t_ext, num_ext, output_times.end())
            .map_err(PyValueError::new_err)?;
@@ -166,6 +194,10 @@ impl Simulator {
             macrostates=vec![],
             output=None,
             num_threads=None,
+            t_end=None,
+            t_lin=None,
+            t_log=None,
+            t_sep=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn simulate_timecourse(
@@ -179,9 +211,14 @@ impl Simulator {
         macrostates: Vec<PathBuf>,
         output: Option<PathBuf>,
         num_threads: Option<usize>,
+        t_end: Option<f64>,
+        t_lin: Option<usize>,
+        t_log: Option<usize>,
+        t_sep: Option<f64>,
     ) -> PyResult<Py<PyAny>> {
 
        let (sequence, start_pt, num_ext) = parse_inputs(self, sequence, start)?;
+       let times = deprecated_times(py, self, times, t_ext, num_ext, t_end, t_lin, t_log, t_sep)?;
        let output_times = output_times(times, t_ext, num_ext)?;
        let schedule = extension_schedule(t_ext, num_ext, output_times.end())
            .map_err(PyValueError::new_err)?;
@@ -253,7 +290,7 @@ impl Simulator {
 
 #[pyclass]
 pub struct Explorer {
-    energy_model: Arc<Fuzzyfold>,
+    energy_model: Arc<Model>,
     is_rna: bool,
     three_way_shifts: bool,
     four_way_shifts: bool,
@@ -263,13 +300,16 @@ pub struct Explorer {
 impl Explorer {
     #[new]
     #[pyo3(signature = (
-        params = "rna_extended",
+        params=None,
         celsius=37.0,
         three_way_shifts=false,
         four_way_shifts=false,
+        *,
+        model="fuzzyfold",
     ))]
-    fn new(params: &str, celsius: f64, three_way_shifts: bool, four_way_shifts: bool) -> PyResult<Self> {
-        let (energy_model, is_rna) = resolve_energy_model(params, celsius)?;
+    fn new(params: Option<&str>, celsius: f64, three_way_shifts: bool, four_way_shifts: bool, model: &str)
+        -> PyResult<Self> {
+        let (energy_model, is_rna) = resolve_energy_model(model, params, celsius)?;
         Ok(Self {
             energy_model: Arc::new(energy_model),
             is_rna,
@@ -342,31 +382,28 @@ impl Explorer {
         let energy_model = Arc::clone(&self.energy_model);
         let shifts = MoveTypes { three_way: self.three_way_shifts, four_way: self.four_way_shifts, a_to_i: false };
 
-        let mut results: Vec<(String, f64)> = py.detach(move || -> Result<_, String> {
-            let mut out: Vec<(String, f64)> = Vec::new();
+        let mut results: Vec<(String, i32)> = py.detach(move || -> Result<_, String> {
+            let mut out = Vec::new();
             let mut moves = LoopNeighbors::try_from((seq, &pairings, energy_model, shifts))
                 .map_err(|e| e.to_string())?;
-            enumerate_neighbors(&mut moves, maxdelta, maxsteps, |db, en| {
-                out.push((db.to_string(), en as f64 / 100.0));
-            });
+            enumerate_neighbors(&mut moves, maxdelta, maxsteps, |db, en| out.push((db.to_string(), en)));
             Ok(out)
         }).map_err(PyValueError::new_err)?;
 
         if sorted {
-            results.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+            results.sort_by_key(|(_, en)| *en);
         }
 
+        // The file of ff-explore.
         if let (Some(path), Some(ms_name)) = (output, ms_name) {
-            let mut content = format!(">{}\n{}\n", ms_name, sequence.trim());
-            // Input structure first (it is always among the results), then the rest.
-            let (root, others): (Vec<_>, Vec<_>) = results.iter()
-                .partition(|(db, _)| db == structure);
-            for (db, en) in root.into_iter().take(1).chain(others) {
-                content.push_str(&format!("{} {:6.2}\n", db, en));
+            let mut content = Vec::new();
+            write_macrostate_header(&mut content, &ms_name, sequence.trim(), delta, maxdist)?;
+            for (db, en) in &results {
+                write_macrostate_structure(&mut content, db, *en)?;
             }
             fs::write(&path, content)?;
         }
-        Ok(results)
+        Ok(results.into_iter().map(|(db, en)| (db, en as f64 / 100.0)).collect())
     }
 }
 
@@ -399,6 +436,31 @@ fn parse_inputs(
 }
 
 /// The given output times, or the default ones (co-transcriptional with t_ext).
+/// The output times of the 0.5 interface (t_end, t_lin, t_log, t_sep), with
+/// its defaults: t_sep 10/k0, or the end of transcription with t_ext.
+/// Deprecated, for the Bio-protocol (Hartung et al. 2027); to be removed
+/// after its proofs.
+#[allow(clippy::too_many_arguments)]
+fn deprecated_times(py: Python<'_>, sim: &Simulator, times: Option<Vec<f64>>, t_ext: Option<f64>,
+    num_ext: usize, t_end: Option<f64>, t_lin: Option<usize>, t_log: Option<usize>, t_sep: Option<f64>,
+) -> PyResult<Option<Vec<f64>>> {
+    if t_end.is_none() && t_lin.is_none() && t_log.is_none() && t_sep.is_none() {
+        return Ok(times);
+    }
+    if times.is_some() {
+        return Err(PyValueError::new_err("give times, or the deprecated t_end, t_lin, t_log, t_sep"));
+    }
+    PyErr::warn(py, &py.get_type::<pyo3::exceptions::PyDeprecationWarning>(),
+        c"t_end, t_lin, t_log and t_sep are deprecated: use times, e.g. \
+        fuzzyfold.lin_log_times(t_sep, t_end, t_lin, t_log) or fuzzyfold.transcription_times(t_ext, num_ext, t_end).", 1)?;
+    let transcription = t_ext.map_or(0.0, |t| t * num_ext as f64);
+    let t_lin = t_lin.unwrap_or(if t_ext.is_none() || t_sep.is_some() { 50 } else { num_ext });
+    let t_sep = t_sep.unwrap_or(if t_ext.is_none() { 10.0 / sim.rate_model.k0().unwrap_or(1e5) } else { transcription });
+    let times = OutputTimes::lin_log(t_sep, transcription + t_end.unwrap_or(1.0), t_lin, t_log.unwrap_or(50))
+        .map_err(PyValueError::new_err)?;
+    Ok(Some(times.times().to_vec()))
+}
+
 fn output_times(times: Option<Vec<f64>>, t_ext: Option<f64>, num_ext: usize) -> PyResult<OutputTimes> {
     match (times, t_ext) {
         (Some(times), _) => OutputTimes::new(times),
@@ -428,7 +490,7 @@ pub fn transcription_times(t_ext: f64, num_ext: usize, t_end: f64) -> PyResult<V
 fn build_iterator(
     seq: NucleotideVec,
     start_pt: &MultiPairTable,
-    energy_model: Arc<Fuzzyfold>,
+    energy_model: Arc<Model>,
     rate_model: Arrhenius,
     times: Vec<f64>,
 ) -> PyResult<SimulationIterator> {
@@ -448,7 +510,7 @@ fn build_iterator(
 
 #[pyclass]
 pub struct SimulationIterator {
-    ssa: SSA<LoopNeighbors<Fuzzyfold>, Arrhenius>,
+    ssa: SSA<LoopNeighbors<Model>, Arrhenius>,
     rng: SmallRng,
     /// The sequence of the last state (it changes with A-to-I edits).
     sequence: NucleotideVec,

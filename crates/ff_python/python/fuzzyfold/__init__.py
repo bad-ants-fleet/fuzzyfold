@@ -3,9 +3,7 @@
 from ._fuzzyfold import (
     Fuzzyfold,
     ViennaRNA,
-    stems,
     units,
-    pseudostems,
     partners,
     pairs,
     normalize,
@@ -17,13 +15,12 @@ from ._fuzzyfold import (
     transcription_times,
 )
 from .timecourse import Timecourse
+from ._deprecated import Plotter
 
 __all__ = [
     "Fuzzyfold",
     "ViennaRNA",
-    "stems",
     "units",
-    "pseudostems",
     "partners",
     "pairs",
     "normalize",
@@ -34,4 +31,5 @@ __all__ = [
     "lin_log_times",
     "transcription_times",
     "Timecourse",
+    "Plotter",
 ]

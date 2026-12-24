@@ -7,6 +7,8 @@ All notable changes to this crate will be documented in this file.
 - At temperatures other than 37 C, loops longer than 30 bases were
   extrapolated with the temperature in Celsius instead of Kelvin (a hairpin
   of 40 bases at 25 C was 7.5 kcal/mol too unfavorable).
+- The Turner 2004 triloop GUUAC was listed as CUUAC (rna_turner_2004
+  and rna_extended).
 
 ### Added
 - LoopDecomposition for MultiPairTable: a structure as units of
@@ -24,8 +26,9 @@ All notable changes to this crate will be documented in this file.
   energy, for verbose output (`ff-eval -vv`) and parameter training.
   EnergyModel evaluates energies only, for evaluation and kinetics; both
   share one implementation of the rules.
-- Circular strands (`^`): alone as in ViennaRNA 2.6 (RNAeval -c), and in
-  Fuzzyfold also together with other strands.
+- Circular strands (`^`): alone as in ViennaRNA 2.8 (RNAeval -c, with
+  its open circle 3/2 RT ln(n)), and in Fuzzyfold also together with other
+  strands (the open circle: the initiation of a hairpin loop of its ring).
 - Multi-stranded structures: the duplex initiation is a term of the
   complexes (strands minus complexes), also for strands joined by a
   pseudoknot alone.
@@ -41,8 +44,9 @@ All notable changes to this crate will be documented in this file.
   loop type of energies and move sets. The types of the decomposition
   (Loop, Gap, EvalUnit, Pseudoknots, ...) are in the module
   ff_energy::decomposition.
-- ViennaRNA is the fixed model of ViennaRNA 2.6 (Turner 2004 by default,
-  no pseudoknots); Fuzzyfold is the model under development.
+- ViennaRNA is the fixed model of ViennaRNA 2.8 (Turner 2004 by default,
+  no pseudoknots); Fuzzyfold is the model under development. Model is
+  either of them, chosen at run time (by the tools and the Python package).
 - Indices are usize; NucleotideVec keeps its bases private; Base::I is
   Base::IN; parameters::rna is parameters::rna_extended.
 - Energy evaluation no longer logs; fewer dependencies (pastey instead of

@@ -1,5 +1,7 @@
 use std::io::BufRead;
+use std::io::Write;
 use std::io;
+use std::fmt::Display;
 use std::sync::Arc;
 use std::path::PathBuf;
 use rustc_hash::FxHashMap;
@@ -240,6 +242,25 @@ fn io_err(msg: &str, src: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("{} in {}", msg, src))
 }
 
+/// The header of a macrostate file from a neighborhood (`ff-explore`):
+/// `>name (delta = d maxdist = n)`, as far as given, and the sequence.
+pub fn write_macrostate_header<W: Write>(out: &mut W, name: &str, sequence: &str,
+    delta: Option<f64>, maxdist: Option<usize>,
+) -> io::Result<()> {
+    let info = [delta.map(|d| format!("delta = {d:.2}")), maxdist.map(|n| format!("maxdist = {n}"))]
+        .into_iter().flatten().collect::<Vec<_>>().join(" ");
+    match info.is_empty() {
+        true => writeln!(out, ">{name}")?,
+        false => writeln!(out, ">{name} ({info})")?,
+    }
+    writeln!(out, "{sequence}")
+}
+
+/// A structure of a macrostate file, with its energy (dcal/mol) in kcal/mol.
+pub fn write_macrostate_structure<W: Write>(out: &mut W, structure: impl Display, energy: i32) -> io::Result<()> {
+    writeln!(out, "{} {:.2}", structure, energy as f64 / 100.0)
+}
+
 impl<E: EnergyModel> MacrostateRegistry<E> {
 
     /// Read macrostate files. Co-transcriptional: also insert each
@@ -437,6 +458,23 @@ mod tests {
 
     fn seq_of<E: EnergyModel>(registry: &MacrostateRegistry<E>) -> Vec<Base> {
         registry.sequence().to_vec()
+    }
+
+    #[test]
+    fn written_macrostates_are_read() {
+        let mut file = Vec::new();
+        write_macrostate_header(&mut file, "hp", "GGGGAAAACCCC", Some(1.2), None).unwrap();
+        write_macrostate_structure(&mut file, "((((....))))", -540).unwrap();
+        write_macrostate_structure(&mut file, ".(((....))).", -330).unwrap();
+        let text = String::from_utf8(file).unwrap();
+        assert_eq!(text, ">hp (delta = 1.20)\nGGGGAAAACCCC\n((((....)))) -5.40\n.(((....))). -3.30\n");
+
+        let model = Arc::new(Fuzzyfold::default());
+        let seq = NucleotideVec::try_from("GGGGAAAACCCC").unwrap();
+        let mut registry = MacrostateRegistry::from((seq, model));
+        registry.insert_from_reader(text.as_bytes(), "written", 0).unwrap();
+        let (_, (_, ms)) = registry.iter().last().unwrap();
+        assert_eq!((ms.name(), ms.len()), ("hp", 2));
     }
 
     #[test]

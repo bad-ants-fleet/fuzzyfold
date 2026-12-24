@@ -11,12 +11,15 @@ All notable changes to this crate will be documented in this file.
 - After an extension, shift moves of the exterior loop kept old rates.
 
 ### Added
+- write_macrostate_header, write_macrostate_structure: the macrostate files
+  of ff-explore (and Explorer.explore of the Python package).
 - A-to-I editing: an A opposite a C in a 1x1 interior loop becomes I and
   pairs, at a constant rate (Arrhenius::with_a_to_i).
 - Circular strands at full length: moves through the strand wrap.
 - OutputTimes and SSA::sample: the times at which a simulation reports
   its state, shared by the tools and the Python bindings.
-- ensemble::Ensemble: one writer of .drf files, with exact times.
+- ensemble::Ensemble: one writer of .drf files, with times in
+  scientific notation.
 - Seeded trajectory tests and workloads for instruction counts.
 
 ### Changed

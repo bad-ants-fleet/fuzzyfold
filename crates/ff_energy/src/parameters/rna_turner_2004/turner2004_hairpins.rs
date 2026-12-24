@@ -29,12 +29,12 @@ macro_rules! loop_entry {
 
 pub static TRILOOPS_EN37: &[LoopEntry] = &[
     loop_entry!(b"CAACG", 680),
-    loop_entry!(b"CUUAC", 690),
+    loop_entry!(b"GUUAC", 690),
 ];
 
 pub static TRILOOPS_ENTH: &[LoopEntry] = &[
     loop_entry!(b"CAACG", 2370),
-    loop_entry!(b"CUUAC", 1080),
+    loop_entry!(b"GUUAC", 1080),
 ];
 
 pub static TETRALOOPS_EN37: &[LoopEntry] = &[

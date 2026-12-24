@@ -107,7 +107,8 @@ impl Ensemble {
         for (t, entries) in self.times.iter().zip(&sorted) {
             for (state @ (seq, s, en), count) in entries {
                 let occupancy = *count as f64 / self.num_trajectories as f64;
-                write!(out, "{:5} {t} {occupancy:5} {s} {:6.2}", ids[&id_key(state)], *en as f64 / 100.0)?;
+                write!(out, "{:5} {t:14.8e} {occupancy:5} {s} {:6.2}",
+                    ids[&id_key(state)], *en as f64 / 100.0)?;
                 if sequence_column {
                     write!(out, " {}", &seq.to_string()[..s.len()])?;
                 }
@@ -142,9 +143,9 @@ mod tests {
         assert_eq!(lines[0], "id time occupancy structure energy");
         // The open structure keeps its id while the strand grows; the
         // times are distinct; the lowest energy comes first.
-        assert_eq!(lines[1], "    0 0     1 ....   0.00");
-        assert_eq!(lines[2], "    0 0.000002     1 .....   0.00");
-        assert_eq!(lines[3], "    1 1   0.5 ((((...))))  -4.43");
-        assert_eq!(lines[4], "    0 1   0.5 ...........   0.00");
+        assert_eq!(lines[1], "    0   0.00000000e0     1 ....   0.00");
+        assert_eq!(lines[2], "    0  2.00000000e-6     1 .....   0.00");
+        assert_eq!(lines[3], "    1   1.00000000e0   0.5 ((((...))))  -4.43");
+        assert_eq!(lines[4], "    0   1.00000000e0   0.5 ...........   0.00");
     }
 }

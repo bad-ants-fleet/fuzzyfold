@@ -7,7 +7,10 @@ name = "fuzzyfold"
 dynamic = ["version"]
 description = "Nucleic acid energy evaluation and stochastic folding kinetics (Python bindings of fuzzyfold)"
 readme = "README.md"
-authors = [{ name = "Stefan Badelt" }]
+authors = [
+    { name = "Stefan Badelt" },
+    { name = "Daniel Guerguerian" },
+]
 license = "MIT"
 requires-python = ">=3.10"
 dependencies = ["numpy"]
@@ -26,7 +29,7 @@ Documentation = "https://github.com/bad-ants-fleet/fuzzyfold/tree/development/cr
 Citation = "https://doi.org/10.64898/2026.06.17.732885"
 
 [project.optional-dependencies]
-plot = ["matplotlib"]
+plot = ["matplotlib", "networkx", "scipy"]
 test = ["pytest"]
 
 [tool.maturin]

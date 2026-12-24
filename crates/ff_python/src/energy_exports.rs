@@ -63,7 +63,7 @@ impl Fuzzyfold {
     }
 }
 
-/// The energy model of ViennaRNA 2.6 (dangles on both sides), without
+/// The energy model of ViennaRNA 2.8 (dangles on both sides), without
 /// pseudoknots. Default parameters: Turner 2004.
 #[pyclass]
 pub struct ViennaRNA {
@@ -86,7 +86,6 @@ impl ViennaRNA {
 
     fn energy_of_structure(&self, sequence: &str, structure: &str) -> PyResult<f64> {
         let (sequence, pairings) = inputs(self.is_rna, sequence, structure)?;
-        warn_circular(&sequence)?;
         kcal(self.model.energy_of_structure(&sequence, &pairings))
     }
 
@@ -97,19 +96,8 @@ impl ViennaRNA {
     #[pyo3(signature = (sequence, structure, parts=false))]
     fn energy_terms(&self, sequence: &str, structure: &str, parts: bool) -> PyResult<Vec<(String, f64)>> {
         let (sequence, pairings) = inputs(self.is_rna, sequence, structure)?;
-        warn_circular(&sequence)?;
         terms_kcal(energy_terms(&self.model, &sequence, &pairings, parts))
     }
-}
-
-/// The ViennaRNA model scores the open circle as 0, but charges the closure
-/// of every loop of a structured circle, relative to the open chain.
-fn warn_circular(sequence: &NucleotideVec) -> PyResult<()> {
-    if sequence.has_circular_strand() {
-        Python::attach(|py| PyErr::warn(py, &py.get_type::<pyo3::exceptions::PyUserWarning>(),
-            c"ViennaRNA scores the open circle as 0, which is not the reference state of the structured circles (relative to the open chain); use Fuzzyfold.", 1))?;
-    }
-    Ok(())
 }
 
 /// A parameter set by name, and whether it is for RNA.
@@ -175,120 +163,58 @@ fn structure_of(structure: &str) -> PyResult<MultiPairTable> {
     MultiPairTable::try_from(structure).map_err(|e| PyValueError::new_err(e.to_string()))
 }
 
-/// A traced loop: its pairs in loop order (each as seen from the loop:
-/// the walk arrives at the first base and continues after the second),
-/// "closed", "open" or "wrap", and for a pseudoloop which of its segments
-/// are strained (empty for a regular loop).
-type TracedLoop = (Vec<(usize, usize)>, &'static str, Vec<bool>);
+/// A traced loop: its pairs in loop order (each as seen from the loop: the
+/// walk arrives at the first base and continues after the second), "closed",
+/// "open" or "wrap", and for a pseudoloop its strained arcs.
+type TracedLoop = (Vec<(usize, usize)>, &'static str, Vec<Arc>);
 
-fn traced(l: &Loop, strained: Vec<bool>) -> TracedLoop {
+/// A strained arc of a pseudoloop: the pseudoknot that strains it (numbered
+/// within its unit), and the indices of its first and last pair in the loop.
+/// It holds the segments after the first pair up to the last pair, and the
+/// branches between them.
+type Arc = (usize, usize, usize);
+
+/// A pseudostem: its pairs (i, j), i < j, from one end to the other, its
+/// pseudoknot (numbered within its unit), its rigid pieces (in pairs) and
+/// its hinges (per side: unpaired bases and pairs passed, or None).
+type Pseudostem = (Vec<(usize, usize)>, usize, Vec<usize>, Vec<[Option<(usize, usize)>; 2]>);
+
+/// A unit of evaluation (see `units`).
+type Unit = (&'static str, Vec<TracedLoop>, Vec<Pseudostem>);
+
+fn traced(l: &Loop, arcs: Vec<Arc>) -> TracedLoop {
     let gap = match l.gap() {
         Gap::None => "closed",
         Gap::Open { .. } => "open",
         Gap::Wrap { .. } => "wrap",
     };
-    (l.pairs().to_vec(), gap, strained)
+    (l.pairs().to_vec(), gap, arcs)
 }
 
 /// The loop decomposition of a structure, as the energy evaluation sees it:
-/// per unit of evaluation, "loop" (a regular loop, also a link of a
-/// pseudostem: a loop that the cycle of a pseudostem passes) or
-/// "pseudoknots" (the pseudoloops of pseudoknots that share loops), and its
-/// traced loops.
-/// Every traced loop is in exactly one unit; the loop graph has a vertex per
-/// loop and an edge per pair, between the two loops that visit it. Indices
-/// count strand ends as positions, like the structure string.
+/// per unit of evaluation, `(kind, loops, pseudostems)`. A unit is a
+/// "loop" (a regular loop, also a link of a pseudostem: a loop that the
+/// cycle of a pseudostem passes) or "pseudoknots" (its pseudoloops and its
+/// pseudostems). Every traced loop is in exactly one unit; the loop graph
+/// has a vertex per loop and an edge per pair, between the two loops that
+/// visit it. Indices count strand ends as positions, like the structure
+/// string.
 #[pyfunction]
-pub fn units(structure: &str) -> PyResult<Vec<(&'static str, Vec<TracedLoop>)>> {
+pub fn units(structure: &str) -> PyResult<Vec<Unit>> {
     let mpt = structure_of(structure)?;
     Ok(mpt.units().iter().map(|u| match u {
-        EvalUnit::Loop(l) => ("loop", vec![traced(l, Vec::new())]),
-        EvalUnit::Pseudoknots(p) => ("pseudoknots", p.pseudoloops.iter()
-            .map(|l| traced(&l.traced, l.strained()))
-            .collect()),
+        EvalUnit::Loop(l) => ("loop", vec![traced(l, Vec::new())], Vec::new()),
+        EvalUnit::Pseudoknots(p) => {
+            let loops = p.pseudoloops.iter().map(|l| {
+                let arcs = (0..p.count()).flat_map(|k| l.arcs(k).into_iter().map(move |(a, b)| (k, a, b)));
+                traced(&l.traced, arcs.collect())
+            }).collect();
+            let stems = p.pseudostems.iter()
+                .map(|s| (s.pairs.clone(), p.pseudoknot_of(s), s.pieces.clone(), s.hinges.clone()))
+                .collect();
+            ("pseudoknots", loops, stems)
+        }
     }).collect())
-}
-
-/// A pseudostem: its number of pairs and its end pairs (i, j), i < j.
-type Pseudostem = (usize, [(usize, usize); 2]);
-
-/// The pseudostems of all pseudoknots of a structure: `(pairs, ends)`. A ring
-/// (a stem closed through circles) has no ends: its pairs with the lowest
-/// and the highest 5' base. Indices count strand ends as positions, like
-/// the structure string.
-#[pyfunction]
-pub fn pseudostems(structure: &str) -> PyResult<Vec<Pseudostem>> {
-    let mpt = structure_of(structure)?;
-    Ok(mpt.units().iter().flat_map(|r| match r {
-        EvalUnit::Pseudoknots(r) => r.pseudostems.iter().map(|s| (s.pairs, s.ends)).collect(),
-        EvalUnit::Loop(_) => Vec::new(),
-    }).collect())
-}
-
-/// A stem: its pairs, and "pseudostem" or "branch".
-type Stem = (Vec<(usize, usize)>, &'static str);
-
-/// The stems of the pseudoknots of a structure, as the energy evaluation
-/// sees them: `(pairs, kind)` per stem, pairs sorted by their 5' index,
-/// stems by their first pair. A stem continues through stacks, bulges and
-/// interior loops (loops of two pairs, also through a wrap): a pseudostem that
-/// passes a multiloop or an open loop is listed as its helices, and a helix
-/// between two such loops is not listed. A "pseudostem" is strained: its pairs
-/// lie on a cycle of the loop graph. A "branch" is a
-/// helix that ends in a strained segment of a pseudoloop without lying on a
-/// cycle (a nested helix, or a helix that crosses a pair only in this
-/// drawing). Other stems are not listed. Indices count strand ends as
-/// positions, like the structure string.
-#[pyfunction]
-pub fn stems(structure: &str) -> PyResult<Vec<Stem>> {
-    let mpt = structure_of(structure)?;
-    let norm = |(a, b): (usize, usize)| (a.min(b), a.max(b));
-    // The pairs of each stem: a union-find over pairs, by their 5' index.
-    let mut parent: Vec<usize> = (0..mpt.len()).collect();
-    fn root(parent: &mut [usize], mut x: usize) -> usize {
-        while parent[x] != x {
-            parent[x] = parent[parent[x]];
-            x = parent[x];
-        }
-        x
-    }
-    let mut kind: Vec<Option<&'static str>> = vec![None; mpt.len()];
-    for r in mpt.units() {
-        match &r {
-            EvalUnit::Loop(l) => if let (Gap::None | Gap::Wrap { .. }, [p, q]) = (l.gap(), l.pairs()) {
-                let (a, b) = (root(&mut parent, norm(*p).0), root(&mut parent, norm(*q).0));
-                parent[a] = b;
-            },
-            EvalUnit::Pseudoknots(r) => {
-                for l in &r.pseudoloops {
-                    let strained = l.strained();
-                    let k = strained.len();
-                    for (t, (&p, pk)) in l.traced.pairs().iter().zip(&l.pseudoknot).enumerate() {
-                        if pk.is_some() {
-                            kind[norm(p).0] = Some("pseudostem");
-                        } else if strained[t] && strained[(t + 1) % k] {
-                            kind[norm(p).0] = Some("branch");
-                        }
-                    }
-                }
-            }
-        }
-    }
-    // The pairs and the kind of each stem, at the index of its root.
-    let mut pairs_of: Vec<Vec<(usize, usize)>> = vec![Vec::new(); mpt.len()];
-    let mut kind_of: Vec<Option<&'static str>> = vec![None; mpt.len()];
-    for (i, &k) in kind.iter().enumerate() {
-        if let ff_structure::MultiStruct::Paired(j) = mpt.get(i) && i < j {
-            let r = root(&mut parent, i);
-            pairs_of[r].push((i, j));
-            kind_of[r] = kind_of[r].or(k);
-        }
-    }
-    let mut result: Vec<Stem> = pairs_of.into_iter().zip(kind_of)
-        .filter_map(|(pairs, kind)| kind.map(|k| (pairs, k)))
-        .collect();
-    result.sort();
-    Ok(result)
 }
 
 

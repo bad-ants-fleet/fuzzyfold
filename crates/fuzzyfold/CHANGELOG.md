@@ -5,6 +5,9 @@ All notable changes to this crate will be documented in this file.
 ## [development] - 0.6.0
 ## Fixed
 - A closed pipe (`ff-trajectory | head`) ends the tools quietly.
+- ff-ensemble rounded the times in .drf files to three decimals, so
+  times below 0.0005 were all written as 0.000. The times are now in
+  scientific notation.
 
 ## Added
 - --model fuzzyfold|viennarna: the energy model.
@@ -19,8 +22,7 @@ All notable changes to this crate will be documented in this file.
 - The library crates are re-exported as fuzzyfold::structure, energy
   and kinetics.
 - --k3ws, --k4ws and --k-AtoI default to 0 (off).
-- ff-ensemble writes exact times; ff-timecourse counts trajectories as
-  they finish.
+- ff-timecourse counts trajectories as they finish.
 - --t-sep defaults to 1e-4 s; --t-lin 0 is no longer supported.
 
 ## [0.5.0] - 2026-10-06

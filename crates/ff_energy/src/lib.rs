@@ -2,16 +2,16 @@
 //! model: one or more strands, linear or circular, and pseudoknots.
 //!
 //! Two models implement [`EnergyModel`]:
-//! - [`ViennaRNA`]: the model of ViennaRNA 2.6 (as `RNAeval -d2`), kept as
+//! - [`ViennaRNA`]: the model of ViennaRNA 2.8 (as `RNAeval -d2`), kept as
 //!   it is for comparisons. Structures without pseudoknots, of one or more
 //!   strands, or one circular strand.
 //! - [`Fuzzyfold`]: the model of fuzzyfold, preliminary and under
 //!   development. The loops of ViennaRNA, and in addition pseudoknots
 //!   ([`PKParams`](parameters::PKParams), not yet published), circular
-//!   strands together with other strands or with pseudoknots, and a cost
-//!   for the open circle (the initiation of a hairpin loop of its ring; 0
-//!   in ViennaRNA). `Fuzzyfold::default()` uses the extended RNA
-//!   parameters, `ViennaRNA::default()` Turner 2004.
+//!   strands together with other strands or with pseudoknots, and its own
+//!   cost for the open circle (the initiation of a hairpin loop of its
+//!   ring; 3/2 RT ln(n) in ViennaRNA 2.8). `Fuzzyfold::default()` uses the
+//!   extended RNA parameters, `ViennaRNA::default()` Turner 2004.
 //!
 //! ViennaRNA: R. Lorenz, S. H. Bernhart, C. Hoener zu Siederdissen, H. Tafer,
 //! C. Flamm, P. F. Stadler and I. L. Hofacker (2011). ViennaRNA Package 2.0.
@@ -25,7 +25,7 @@
 //! let seq = NucleotideVec::try_from_rna("GGGGAAACCCC").unwrap();
 //! let hairpin = MultiPairTable::try_from("((((...))))").unwrap();
 //!
-//! // ViennaRNA 2.6, Turner 2004 at 37 C: -4.50 kcal/mol, as RNAeval -d2.
+//! // ViennaRNA 2.8, Turner 2004 at 37 C: -4.50 kcal/mol, as RNAeval -d2.
 //! let vrna = ViennaRNA::default();
 //! assert_eq!(vrna.energy_of_structure(&seq, &hairpin).unwrap(), -450);
 //!

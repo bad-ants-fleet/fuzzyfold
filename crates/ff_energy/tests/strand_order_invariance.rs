@@ -169,7 +169,7 @@ impl Physical {
                 },
                 EvalUnit::Pseudoknots(r) => {
                     phys.pseudoknots.extend((0..r.count())
-                        .map(|k| (r.pseudostems_of(k).count(), r.pseudostems_of(k).map(|s| s.pairs).sum())));
+                        .map(|k| (r.pseudostems_of(k).count(), r.pseudostems_of(k).map(|s| s.pairs.len()).sum())));
                     for l in &r.pseudoloops {
                         let strained = l.strained();
                         let pairs = l.traced.pairs();

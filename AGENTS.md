@@ -180,7 +180,7 @@ Interfaces (command line, Python)
   (`crates/ff_python`), with their help texts and CHANGELOGs.
 - Python: `maturin develop --release`, then `pytest tests` in
   `crates/ff_python` (energies, structures, trajectories, ensembles, time
-  courses, edits, neighborhoods) and `examples/example.py`. The bindings use the stable
+  courses, edits, neighborhoods) and the Python scripts in `examples/`. The bindings use the stable
   ABI (`abi3-py310`): one wheel per platform for CPython 3.10 and later.
 
 Process

@@ -11,6 +11,7 @@ Requires a Rust toolchain and Python ≥ 3.10. From this directory:
 
 ```bash
 pip install .                 # build and install the module
+pip install ".[plot]"         # with what the plots and examples need (matplotlib, networkx, scipy)
 maturin develop --release     # or, during development, into the active environment
 pytest tests                  # the tests (pip install pytest)
 ```
@@ -28,7 +29,7 @@ All energies are in kcal/mol.
 import fuzzyfold as ff
 
 seq, hairpin = "GGGGAAACCCC", "((((...))))"
-vrna = ff.ViennaRNA()                         # as ViennaRNA 2.6, rna_turner_2004 at 37 C
+vrna = ff.ViennaRNA()                         # as ViennaRNA 2.8, rna_turner_2004 at 37 C
 vrna.energy_of_structure(seq, hairpin)        # -4.5 kcal/mol, as RNAeval -d2
 model = ff.Fuzzyfold(params="rna_turner_2004")
 model.energy_of_structure(seq, hairpin)       # -4.5: the same loop energies
@@ -42,7 +43,7 @@ modified bases; default of `Fuzzyfold`), `"rna_turner_2004"` (default of
 Strands are separated by `+` or `&`. A `^` after a strand makes it circular,
 in sequence and structure.
 
-`ViennaRNA` is the model of ViennaRNA 2.6, for structures without
+`ViennaRNA` is the model of ViennaRNA 2.8, for structures without
 pseudoknots, of one or more strands, or one circular strand. `Fuzzyfold`
 is the model of fuzzyfold, preliminary and under development: the loops of
 `ViennaRNA`, and in addition
@@ -50,10 +51,8 @@ is the model of fuzzyfold, preliminary and under development: the loops of
 - pseudoknots (see below);
 - circular strands together with other strands or with pseudoknots
   (kinetics simulate a circular strand alone, without pseudoknots);
-- a cost for the open circle, the initiation of a hairpin loop of its
-  ring. `ViennaRNA` scores the open circle as 0, which is not the
-  reference state of the structured circles, and warns for circular
-  strands.
+- its own cost for the open circle, the initiation of a hairpin loop of
+  its ring (`ViennaRNA`: 3/2 RT ln(n), as ViennaRNA 2.8).
 
 ### Pseudoknots
 
@@ -63,7 +62,7 @@ seq, pk = "GCGAUUUCUGACCGCUUUUUUGUCAG", "[[[....(((((]]]......)))))"
 model.energy_of_structure(seq, pk)            # -3.20
 for term, energy in model.energy_terms(seq, pk):
     print(term, energy)
-ff.stems(pk)                                  # [(pairs, "pseudostem" or "branch"), ...]
+ff.units(pk)                                  # [(kind, loops, pseudostems), ...]
 ```
 
 Pseudoknots use `()[]{}<>` and the letter families `Aa` to `Zz`. They are 
@@ -84,20 +83,17 @@ The lowest configuration of such a pseudoknot counts;
   parts of each unit instead (initiations, mismatches, stacks, the strained
   loops of a pseudoknot), the content of `ff-eval -vv`. They sum to the
   energy.
-- `stems` returns the stems of the pseudoknots as the evaluation 
-  sees them, each as its pairs and `"pseudostem"` (strained: on a cycle of the
-  loop graph) or `"branch"` (a helix in a strained segment of a
-  pseudoloop). Helices that cross only in the drawing are not listed. A
-  stem here is a helix: a pseudostem that passes a multiloop or an open loop
-  is listed as its helices.
-- `units` returns the loop decomposition: per unit of evaluation, `"loop"`
-  or `"pseudoknots"`, and its traced loops (pairs in loop order, `"closed"`,
-  `"open"` or `"wrap"`, and for a pseudoloop which segments are strained).
-  The links of pseudostems (loops that a cycle of the loop graph only passes:
-  stacks, bulges, interior loops, and multiloops or open loops with two
-  pairs on the cycle) are regular loops. `examples/ff_loop_graph.py` draws the loop graph from it.
-- `pseudostems` returns the pseudostems of the pseudoknots: number of pairs and
-  end pairs.
+- `units` returns the loop decomposition as the evaluation sees it: per
+  unit of evaluation `(kind, loops, pseudostems)`, kind `"loop"` or
+  `"pseudoknots"`. A loop is its pairs in loop order, `"closed"`, `"open"`
+  or `"wrap"`, and for a pseudoloop its strained arcs (pseudoknot, first
+  and last pair). A pseudostem (pairs on a cycle of the loop graph) is its
+  pairs from one end to the other, its pseudoknot, its rigid pieces and
+  its hinges. The links of pseudostems (loops that a cycle of the loop
+  graph only passes: stacks, bulges, interior loops, and multiloops or open
+  loops with two pairs on the cycle) are regular loops.
+  [examples/ff-eval](../../examples/ff-eval/) draws the loop graph and a
+  circle plot from it.
 
 ## Structures
 
@@ -122,9 +118,9 @@ ff.density(s)           # 2
   span a common position; 1 for nested structures, 2 for H-types and
   kissing hairpins.
 
-Closed regions and bands follow Rastegari & Condon (2007), J. Comput.
-Biol. 14(1):16-32, https://doi.org/10.1089/cmb.2006.0108, defined there
-for one linear strand. For several and circular strands (an extension of
+Closed regions and bands are based on Rastegari & Condon (2007),
+J. Comput. Biol. 14(1):16-32, https://doi.org/10.1089/cmb.2006.0108,
+defined there for one linear strand. For several and circular strands (an extension of
 fuzzyfold), a band is cut at a strand break or wrap, so the density
 depends on the order of the strands and on where a circle is cut.
 
@@ -142,6 +138,10 @@ depends on the order of the strands and on where a circle is cut.
     files (the files of `ff-timecourse`).
 - `Explorer(...).explore(sequence, structure, ...)`: the neighborhood of a 
   structure within an energy range.
+
+Both take `model="fuzzyfold"` (the default) or `model="viennarna"`, as
+`--model` of the command-line tools; `params` defaults to the parameters
+of the model (`rna_extended` or `rna_turner_2004`).
 
 Pseudoknots are not supported in kinetics yet.
 
@@ -184,7 +184,7 @@ tc = ff.Timecourse.read("run1.tln").merge(ff.Timecourse.read("run2.tln"))
 ### Plots
 
 `fuzzyfold.plotting` plots time courses with matplotlib
-(`pip install .[plot]`): linear up to `t_sep` and logarithmic after it,
+(`pip install ".[plot]"`): linear up to `t_sep` and logarithmic after it,
 with the standard errors as bands, and a sequence length axis for
 co-transcriptional simulations. A `Timecourse` or a `.tln` file gives
 `t_sep` and the errors; for a `.nxy` file, give `t_sep` and `num_sims`.
@@ -203,10 +203,9 @@ python -m fuzzyfold.plotting run.nxy --t-sep 1e-5 --labels LM1 LM2 -f show
 
 ## Examples
 
-- `examples/example.py`: energy evaluation, simulations, and the energy 
-  breakdown of a pseudoknot.
-- `examples/ff_eval_arcs.py`: `ff-eval` that also draws the structure as an
-  arc diagram, one color per stem.
+The directory [examples](../../examples/) of the repository has Python
+scripts next to the command line tools, for example
+[examples/ff-eval](../../examples/ff-eval/) to draw pseudoknots.
 
 ## Citation
 
