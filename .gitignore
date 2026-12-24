@@ -1,5 +1,4 @@
 /target
-/data
 .DS_Store
 .claude
 .vscode
@@ -10,5 +9,5 @@
 *.drf
 __pycache__/
 /crates/ff_python/python/fuzzyfold/*.so
-runtimes/
 /benchmarks/instruction_counts.txt
+/benchmarks/runtimes/

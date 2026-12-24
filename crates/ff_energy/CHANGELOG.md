@@ -2,7 +2,7 @@
 
 All notable changes to this crate will be documented in this file.
 
-## [development] - 0.6.0
+## 0.6.0 - 2026-12-24
 ### Fixed
 - At temperatures other than 37 C, loops longer than 30 bases were
   extrapolated with the temperature in Celsius instead of Kelvin (a hairpin
@@ -32,7 +32,6 @@ All notable changes to this crate will be documented in this file.
 - Multi-stranded structures: the duplex initiation is a term of the
   complexes (strands minus complexes), also for strands joined by a
   pseudoknot alone.
-- check_sequence: does a structure fit a sequence?
 - Benchmark sets (from `benchmarks/data`, new random sequences) of nested
   and pseudoknotted structures, one file per variant (one strand, four
   strands, circular, four strands with the third circular), and workloads

@@ -2,7 +2,7 @@
 
 All notable changes to this crate will be documented in this file.
 
-## [development] - 0.6.0
+## 0.6.0 - 2026-12-24
 ### Fixed
 - A simulation ended one move after t_max (and co-transcriptional
   simulations made one extra move before each extension).

@@ -2,7 +2,7 @@
 
 All notable changes to this crate will be documented in this file.
 
-## [development] - 0.6.0
+## 0.6.0 - 2026-12-24
 ### Added
 - Pseudoknots: brackets `()[]{}<>` and `Aa`..`Zz`, 30 levels.
 - Circular strands: the strand wrap `^`.
@@ -19,15 +19,15 @@ All notable changes to this crate will be documented in this file.
 - PairTable (use MultiPairTable), StrandPairTable, LoopTable, PairSet,
   PairList, Pair.
 
-## [0.4.0] - 2026-10-06
+## 0.4.0 - 2026-10-06
 ### Added
 - PairList
 
-## [0.3.1] - 2026-01-13
+## 0.3.1 - 2026-01-13
 ### Added
 - NAIDX indexing for PairTable
 
-## [0.3.0] - 2026-01-13
+## 0.3.0 - 2026-01-13
 ### Added/Changed
 - multi_pair_table.rs: new structures for MultiPairTable & StrandPairTable
 
