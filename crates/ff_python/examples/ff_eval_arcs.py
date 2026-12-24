@@ -8,7 +8,7 @@ Input (file or stdin), as for ff-eval:
     STRUCTURE       (dot-bracket; ()[]{}<> and Aa..Zz for pseudoknots)
 
 Each stem of a pseudoknot gets its own color, as the energy evaluation sees
-the stems (see `fuzzyfold.stems`): pkstems (strained stems) are solid, branches
+the stems (see `fuzzyfold.stems`): pseudostems (strained stems) are solid, branches
 of pseudoloops dashed. Other pairs are grey, also where they cross in the
 drawing only. Strand breaks are dotted vertical lines.
 
@@ -49,7 +49,7 @@ def arc_diagram(sequence, structure, title, path):
     legend = []
     for b, (stem, kind) in enumerate(stems):
         color = colors[b % len(colors)]
-        line = "-" if kind == "pkstem" else "--"
+        line = "-" if kind == "pseudostem" else "--"
         for pair in stem:
             style[pair] = (color, line)
         (i, j), (p, q) = stem[0], stem[-1]

@@ -12,7 +12,7 @@ use ff_energy::Fuzzyfold;
 use ff_energy::NucleotideVec;
 use ff_energy::ViennaRNA;
 use ff_energy::EnergyTerms;
-use ff_energy::decomposition::PkLoops;
+use ff_energy::decomposition::Pseudoknots;
 use ff_energy::decomposition::Loop;
 use ff_energy::Note;
 use ff_energy::LoopDecomposition;
@@ -68,10 +68,11 @@ pub struct EnergyModelArguments {
         conflicts_with_all = ["rna"])]
     pub dna: Option<Option<DnaParams>>,
 
-    /// Evaluate pseudoknots of two stems (H-types, kissing hairpins) like
-    /// all others, without coaxial stacks. With --model fuzzyfold only.
+    /// Evaluate pseudoknots of at most two pseudostems (H-types, kissing
+    /// hairpins) like all others, without coaxial stacks. With --model
+    /// fuzzyfold only.
     #[arg(long)]
-    pub no_h_type: bool,
+    pub no_coaxial_stacks: bool,
 
     /// Sum the configurations of a pseudoknot with coaxial stacks as an
     /// ensemble instead of counting the lowest. With --model fuzzyfold only.
@@ -140,7 +141,8 @@ impl EnergyModelArguments {
                     }
                     return Ok(match self.model {
                         ModelChoice::Fuzzyfold => Model::Fuzzyfold(
-                            Fuzzyfold::from_andronescu_params(&RNA_ANDRONESCU_2007).with_h_type_model(!self.no_h_type)
+                            Fuzzyfold::from_andronescu_params(&RNA_ANDRONESCU_2007)
+                                .with_coaxial_stacks(!self.no_coaxial_stacks)
                                 .with_assignment_sum(self.assignment_sum)),
                         ModelChoice::Viennarna => Model::ViennaRNA(
                             ViennaRNA::from_andronescu_params(&RNA_ANDRONESCU_2007)),
@@ -150,7 +152,7 @@ impl EnergyModelArguments {
         };
         Ok(match self.model {
             ModelChoice::Fuzzyfold => Model::Fuzzyfold(
-                Fuzzyfold::from_thermo_params(thermo, self.celsius).with_h_type_model(!self.no_h_type)
+                Fuzzyfold::from_thermo_params(thermo, self.celsius).with_coaxial_stacks(!self.no_coaxial_stacks)
                     .with_assignment_sum(self.assignment_sum)),
             ModelChoice::Viennarna => Model::ViennaRNA(ViennaRNA::from_thermo_params(thermo, self.celsius)),
         })
@@ -186,10 +188,10 @@ impl EnergyModel for Model {
         }
     }
 
-    fn energy_of_pk_loops(&self, sequence: &[Base], p: &PkLoops) -> Result<i32, EnergyError> {
+    fn energy_of_pseudoknots(&self, sequence: &[Base], p: &Pseudoknots) -> Result<i32, EnergyError> {
         match self {
-            Model::Fuzzyfold(m) => m.energy_of_pk_loops(sequence, p),
-            Model::ViennaRNA(m) => m.energy_of_pk_loops(sequence, p),
+            Model::Fuzzyfold(m) => m.energy_of_pseudoknots(sequence, p),
+            Model::ViennaRNA(m) => m.energy_of_pseudoknots(sequence, p),
         }
     }
 
@@ -209,10 +211,10 @@ impl EnergyTerms for Model {
         }
     }
 
-    fn terms_of_pk_loops(&self, sequence: &[Base], p: &PkLoops, note: &mut Note) -> Result<i32, EnergyError> {
+    fn terms_of_pseudoknots(&self, sequence: &[Base], p: &Pseudoknots, note: &mut Note) -> Result<i32, EnergyError> {
         match self {
-            Model::Fuzzyfold(m) => m.terms_of_pk_loops(sequence, p, note),
-            Model::ViennaRNA(m) => m.terms_of_pk_loops(sequence, p, note),
+            Model::Fuzzyfold(m) => m.terms_of_pseudoknots(sequence, p, note),
+            Model::ViennaRNA(m) => m.terms_of_pseudoknots(sequence, p, note),
         }
     }
 }

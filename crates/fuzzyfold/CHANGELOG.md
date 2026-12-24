@@ -10,7 +10,7 @@ All notable changes to this crate will be documented in this file.
 - --model fuzzyfold|viennarna: the energy model.
 - Circular strands in all tools; pseudoknots in ff-eval.
 - --k-AtoI: A-to-I editing in the simulation tools.
-- --assignment-sum and --no-h-type: options of the pseudoknot model.
+- --assignment-sum and --no-coaxial-stacks: options of the pseudoknot model.
 - `ff-eval -v` lists each loop and pseudoknot with its energy, `-vv`
   also their parts.
 - The citation and a description in --help of every tool.

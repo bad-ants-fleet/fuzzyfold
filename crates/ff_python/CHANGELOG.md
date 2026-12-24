@@ -6,8 +6,8 @@ All notable changes to this crate will be documented in this file.
 ### Added
 - The Python package fuzzyfold, with numpy as a dependency and package
   metadata; tests with pytest.
-- Pseudoknots: pkstems, units (the loop decomposition) and the options
-  of the pseudoknot model (h_type_model, assignment_sum);
+- Pseudoknots: pseudostems, units (the loop decomposition) and the options
+  of the pseudoknot model (coaxial_stacks, assignment_sum);
   examples/ff_loop_graph.py draws the loop graph.
 - Timecourse and fuzzyfold.plotting (plot_timecourse, `python -m
   fuzzyfold.plotting`).
@@ -17,7 +17,7 @@ All notable changes to this crate will be documented in this file.
 ### Changed
 - energy_terms returns `(description, energy)` per term, summing to the
   energy; `parts=True` lists the parts of each loop and pseudoknot.
-- stems returns `(pairs, kind)`, kind "pkstem" or "branch".
+- stems returns `(pairs, kind)`, kind "pseudostem" or "branch".
 - Pseudoknot energies follow the preliminary model of ff_energy.
 - simulate_ensemble and simulate_timecourse take a list of output times;
   simulate_timecourse returns a Timecourse.

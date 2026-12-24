@@ -51,7 +51,7 @@ def loop_graph(structure, contract):
     pk = 0
     for kind, unit_loops in ff.units(structure):
         unit, role = None, "loop"
-        if kind == "pk_loops":
+        if kind == "pseudoknots":
             unit, pk, role = pk, pk + 1, "pseudoloop"
         for pairs, gap, _ in unit_loops:
             loops.append((pairs, gap, role, unit))

@@ -35,8 +35,10 @@ All notable changes to this crate will be documented in this file.
 
 ### Changed
 - EnergyModel works on the units of the new decomposition
-  (energy_of_loop, energy_of_pk_loops, energy_of_structure); Loop is the
-  loop type of energies and move sets.
+  (energy_of_loop, energy_of_pseudoknots, energy_of_structure); Loop is the
+  loop type of energies and move sets. The types of the decomposition
+  (Loop, Gap, EvalUnit, Pseudoknots, ...) are in the module
+  ff_energy::decomposition.
 - ViennaRNA is the fixed model of ViennaRNA 2.6 (Turner 2004 by default,
   no pseudoknots); Fuzzyfold is the model under development.
 - Indices are usize; NucleotideVec keeps its bases private; Base::I is

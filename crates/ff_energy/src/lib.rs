@@ -42,13 +42,15 @@
 //!
 //! A structure is split into units of evaluation ([`LoopDecomposition`],
 //! implemented for `ff_structure::MultiPairTable`): loops traced along the
-//! backbone ([`EvalUnit::Loop`]), and the loops of pseudoknots
-//! ([`EvalUnit::PkLoops`]). An [`EnergyModel`] sums their energies and the
-//! duplex initiation of the complexes. A [`Pseudoknot`] is not a loop: it is
-//! made of the pairs of the structure that lie on cycles of its loop graph
-//! (a vertex per loop, an edge per pair), and the loops they join; of their
-//! segments some are strained. Pseudoknots that
-//! share a loop are evaluated together, as one [`PkLoops`].
+//! backbone ([`EvalUnit::Loop`](decomposition::EvalUnit::Loop)), and the
+//! loops of pseudoknots
+//! ([`EvalUnit::Pseudoknots`](decomposition::EvalUnit::Pseudoknots)). An
+//! [`EnergyModel`] sums their energies and the duplex initiation of the
+//! complexes. A pseudoknot is not a loop: it
+//! is made of the pairs of the structure that lie on cycles of its loop
+//! graph (a vertex per loop, an edge per pair), and the loops they join; of
+//! their segments some are strained. Pseudoknots that share a loop are
+//! evaluated together, as one [`Pseudoknots`](decomposition::Pseudoknots).
 //!
 //! ```
 //! use ff_structure::MultiPairTable;
@@ -111,7 +113,7 @@
 //! // The stacks of the stems, and the loops of the pseudoknot: the
 //! // exterior loop is its pseudoloop.
 //! let units = pk.units();
-//! assert!(matches!(units.last(), Some(EvalUnit::PkLoops(_))));
+//! assert!(matches!(units.last(), Some(EvalUnit::Pseudoknots(_))));
 //!
 //! let mut total = 0;
 //! for u in &units {

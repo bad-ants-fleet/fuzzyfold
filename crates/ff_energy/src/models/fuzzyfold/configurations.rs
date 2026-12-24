@@ -1,8 +1,8 @@
 //! The configurations of a pseudoknot (see `PKParams`): rigid rods (helix
-//! pieces, stacked across junctions) and flexible connectors (strained
-//! arcs and the hinges of pkstems) between nodes (pkstem ends, junctions
-//! and the ends of pieces at hinges). A configuration closes if every
-//! stretch of a rod is spanned by the connectors and rods around it.
+//! pieces, stacked across junctions) and flexible connectors (strained arcs and
+//! the hinges of pseudostems) between nodes (pseudostem ends, junctions and the
+//! ends of pieces at hinges). A configuration closes if every stretch of a rod
+//! is spanned by the connectors and rods around it.
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
@@ -11,8 +11,8 @@ use std::collections::BinaryHeap;
 use crate::Base;
 use crate::EnergyError;
 use crate::EnergyModel;
-use crate::decomposition::PkLoops;
-use crate::decomposition::Pseudoknot;
+use crate::decomposition::Pseudoknots;
+use crate::decomposition::Pseudostem;
 use crate::parameters::*;
 use super::Fuzzyfold;
 use super::{bases, stretch_bases};
@@ -60,7 +60,7 @@ fn hinge_length(sides: &[Option<(usize, usize)>; 2]) -> usize {
     sides.iter().flatten().map(|&(u, b)| bases(u, b)).min().unwrap_or(0)
 }
 
-/// A run of a strained arc: from one anchor (a pkstem end of the
+/// A run of a strained arc: from one anchor (a pseudostem end of the
 /// pseudoknot, or a branch that stacks on one) to the next, as points, and
 /// its bases (see `stretch_bases`).
 #[derive(Debug, Clone, Copy)]
@@ -80,12 +80,13 @@ struct Edge {
     rod: Option<usize>,
 }
 
-/// The points of pseudoknot k: the pairs of its pseudoloops, loop by loop
-/// (from `offset`), with the pkstem at each (a pkstem end of k), and
-/// whether it is a branch.
+/// The points of pseudoknot k: the pairs of its pseudoloops, loop by loop (from
+/// `offset`), with the pseudostem at each (a pseudostem end of k, an index of
+/// `pseudostems`), and whether it is a branch.
 struct Points<'a> {
-    unit: &'a PkLoops,
+    unit: &'a Pseudoknots,
     k: usize,
+    pseudostems: Vec<&'a Pseudostem>,
     at: Vec<(usize, usize)>,
     offset: Vec<usize>,
     stem: Vec<Option<usize>>,
@@ -93,23 +94,22 @@ struct Points<'a> {
 }
 
 impl<'a> Points<'a> {
-    fn new(unit: &'a PkLoops, k: usize) -> Self {
-        let pk = &unit.pseudoknots[k];
+    fn new(unit: &'a Pseudoknots, k: usize) -> Self {
         let (mut at, mut offset, mut branch) = (Vec::new(), vec![0; unit.pseudoloops.len()], Vec::new());
-        for &v in &pk.loops {
+        for v in unit.loops_of(k) {
             offset[v] = at.len();
             let l = &unit.pseudoloops[v];
             at.extend((0..l.pseudoknot.len()).map(|t| (v, t)));
             branch.extend(l.pseudoknot.iter().map(Option::is_none));
         }
-        let mut points = Points { unit, k, stem: vec![None; at.len()], at, offset, branch };
-        for (s, stem) in pk.pkstems.iter().enumerate() {
-            for e in stem.at.iter().flatten() {
-                let i = points.index(*e);
-                points.stem[i] = Some(s);
+        let pseudostems: Vec<&Pseudostem> = unit.pseudostems_of(k).collect();
+        let mut stem = vec![None; at.len()];
+        for (s, pseudostem) in pseudostems.iter().enumerate() {
+            for &(v, t) in pseudostem.at.iter().flatten() {
+                stem[offset[v] + t] = Some(s);
             }
         }
-        points
+        Points { unit, k, pseudostems, at, offset, stem, branch }
     }
 
     fn index(&self, (v, t): (usize, usize)) -> usize {
@@ -117,8 +117,8 @@ impl<'a> Points<'a> {
     }
 
     /// The junctions it can have: the segment after point i, of at most one
-    /// base, strained (by k: it ends at a pkstem end of k), between two
-    /// pkstem ends of k or a pkstem end and a branch.
+    /// base, strained (by k: it ends at a pseudostem end of k), between two
+    /// pseudostem ends of k or a pseudostem end and a branch.
     fn candidates(&self, segments: &[Vec<Cow<[Base]>>], strained: &[Vec<bool>]) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
         for i in 0..self.at.len() {
@@ -221,22 +221,22 @@ fn shortest_route(nodes: usize, edges: &[Edge], skip: usize, on_rod: &[usize], x
     None
 }
 
-/// The checks of a configuration (see `PKParams`), as (note, penalty).
-/// The nodes are the points glued by the junctions, two per hinge (the
-/// ends of the pieces beside it), and where a ring closes; the rods are the pieces of the pkstems,
-/// stacked across junctions. Per rod, between any two of its nodes: each
-/// connector between them (a strained run, or a hinge) and the shortest
-/// route without them span the pairs between them. None if the stacked
+/// The checks of a configuration (see `PKParams`), as (note, penalty). The
+/// nodes are the points glued by the junctions, two per hinge (the ends of the
+/// pieces beside it), and where a ring closes; the rods are the pieces of the
+/// pseudostems, stacked across junctions. Per rod, between any two of its
+/// nodes: each connector between them (a strained run, or a hinge) and the
+/// shortest route without them span the pairs between them. None if the stacked
 /// pieces close into a ring.
-fn checks(p: &PKParams, pk: &Pseudoknot, points: &Points, runs: &[Run], junctions: &[(usize, usize)],
+fn checks(p: &PKParams, points: &Points, runs: &[Run], junctions: &[(usize, usize)],
 ) -> Option<Checks> {
     let n = points.at.len();
     let mut node: Vec<usize> = (0..n).collect();
     for &(i, j) in junctions {
         node[j] = node[i];
     }
-    // The pieces (two nodes, pairs, pkstem) and hinges (connectors), in
-    // order along each pkstem from its first end.
+    // The pieces (two nodes, pairs, pseudostem) and hinges (connectors), in
+    // order along each pseudostem from its first end.
     let mut nodes = n;
     let mut pieces: Vec<(usize, usize, usize, usize)> = Vec::new();
     let mut hinges: Vec<Edge> = Vec::new();
@@ -244,7 +244,7 @@ fn checks(p: &PKParams, pk: &Pseudoknot, points: &Points, runs: &[Run], junction
         nodes += 1;
         nodes - 1
     };
-    for (s, stem) in pk.pkstems.iter().enumerate() {
+    for (s, stem) in points.pseudostems.iter().enumerate() {
         // A ring ends where it starts, after its last hinge.
         let start = stem.at[0].map_or_else(&mut new, |e| node[points.index(e)]);
         let end = stem.at[1].map_or(start, |e| node[points.index(e)]);
@@ -307,12 +307,13 @@ fn checks(p: &PKParams, pk: &Pseudoknot, points: &Points, runs: &[Run], junction
         for (i, &(x, px, _)) in rod.iter().enumerate() {
             for (w, &(y, py, piece)) in rod[i + 1..].iter().enumerate() {
                 let pairs = py - px;
-                // A single piece: a run that arrives at its pkstem crosses its
-                // major groove (the other end is a junction), else the minor.
+                // A single piece: a run that arrives at its pseudostem crosses
+                // its major groove (the other end is a junction), else the
+                // minor.
                 let single = (w == 0).then_some(piece).flatten().map(|q| pieces[q].3);
-                let name = match single.map(|s| &pk.pkstems[s]) {
-                    Some(s) if s.pieces.len() == 1 => format!("pkstem {:?}, {pairs} pairs", s.ends[0]),
-                    Some(s) => format!("pkstem {:?}, piece of {pairs} pairs", s.ends[0]),
+                let name = match single.map(|s| points.pseudostems[s]) {
+                    Some(s) if s.pieces.len() == 1 => format!("pseudostem {:?}, {pairs} pairs", s.ends[0]),
+                    Some(s) => format!("pseudostem {:?}, piece of {pairs} pairs", s.ends[0]),
                     None => format!("rod of {pairs} pairs"),
                 };
                 for r in strained.iter().filter(|r| {
@@ -374,19 +375,19 @@ impl Fuzzyfold {
 
     /// The configurations of pseudoknot k, the one without stacks (the
     /// general model) first, and the checks of that one as notes. With
-    /// `h_type_model`, in pseudoknots of at most two pkstems, every set of
-    /// junctions: a segment of at most one base between two pkstem ends,
-    /// or a pkstem end and a branch, where they stack; each point stacks at
+    /// `coaxial_stacks`, in pseudoknots of at most two pseudostems, every set of
+    /// junctions: a segment of at most one base between two pseudostem ends,
+    /// or a pseudostem end and a branch, where they stack; each point stacks at
     /// most once. `segments`, `strained` (see `Pseudoloop::strained`) and
     /// `ends` (the helix end of each pair, see `helix_end_energy`) per loop.
-    pub(super) fn configurations(&self, sequence: &[Base], unit: &PkLoops, k: usize,
+    pub(super) fn configurations(&self, sequence: &[Base], unit: &Pseudoknots, k: usize,
         segments: &[Vec<Cow<[Base]>>], strained: &[Vec<bool>], ends: &[Vec<i32>],
     ) -> Result<(Vec<Configuration>, Checks), EnergyError> {
-        let (p, pk) = (&self.pk_params, &unit.pseudoknots[k]);
+        let p = &self.pk_params;
         let points = Points::new(unit, k);
         let n = points.at.len();
-        // Stacks in pseudoknots of at most two pkstems, for now.
-        let stacked = self.h_type_model && pk.pkstems.len() <= 2;
+        // Stacks in pseudoknots of at most two pseudostems, for now.
+        let stacked = self.coaxial_stacks && points.pseudostems.len() <= 2;
         let candidates = if stacked { points.candidates(segments, strained) } else { Vec::new() };
         let mut configurations = Vec::new();
         let mut notes = Vec::new();
@@ -423,7 +424,7 @@ impl Fuzzyfold {
                 for r in lacking {
                     runs[r].bases = runs[r].bases.saturating_sub(1);
                 }
-                let Some(checks) = checks(p, pk, &points, &runs, &junctions) else { continue };
+                let Some(checks) = checks(p, &points, &runs, &junctions) else { continue };
                 let penalty: i32 = checks.iter().map(|c| c.1).sum();
                 if junctions.is_empty() {
                     configurations.push(("unstacked".to_string(), penalty));

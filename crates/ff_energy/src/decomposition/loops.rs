@@ -18,14 +18,9 @@ pub enum Pairs {
     Many(Vec<(usize, usize)>),
 }
 
-impl From<Vec<(usize, usize)>> for Pairs {
-    fn from(pairs: Vec<(usize, usize)>) -> Self {
-        match pairs.as_slice() {
-            [] => Pairs::None,
-            [p] => Pairs::One(*p),
-            [p, q] => Pairs::Two([*p, *q]),
-            _ => Pairs::Many(pairs),
-        }
+impl From<&[(usize, usize)]> for Pairs {
+    fn from(pairs: &[(usize, usize)]) -> Self {
+        Pairs::concat(&[pairs])
     }
 }
 
@@ -119,8 +114,8 @@ pub struct Loop {
 }
 
 impl Loop {
-    pub fn new(pairs: Pairs, gap: Gap) -> Self {
-        Self { pairs, gap }
+    pub fn new(pairs: impl Into<Pairs>, gap: Gap) -> Self {
+        Self { pairs: pairs.into(), gap }
     }
 
     /// The pairs in loop order, each (a, b) as seen from the loop; a closed
@@ -211,7 +206,7 @@ impl fmt::Display for Loop {
     }
 }
 
-/// Pairs joined by ", ", each in the given brackets.
+/// Pairs joined by ", ".
 fn fmt_pairs(pairs: &[(usize, usize)]) -> String {
     pairs.iter()
         .map(|(a, b)| format!("({a:>3}, {b:>3})"))
@@ -348,7 +343,7 @@ mod tests {
     use crate::NucleotideVec;
 
     fn lp(pairs: &[(usize, usize)], gap: Gap) -> Loop {
-        Loop::new(Pairs::from(pairs.to_vec()), gap)
+        Loop::new(pairs, gap)
     }
 
     #[test]

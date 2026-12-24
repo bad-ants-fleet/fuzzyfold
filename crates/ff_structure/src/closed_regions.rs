@@ -28,10 +28,11 @@
 //! the bands and the density depend on the order of strands and on where a
 //! circle is cut (see [`ClosedRegions::density`]).
 //!
-//! The bands run across nested regions between their pairs. The stems of
-//! the pseudoknots of `ff_energy` do not: a stem ends at any loop other
-//! than a stack, bulge or interior loop. The energy evaluation does not use
-//! this module; `ff-eval -v` prints the density.
+//! The bands run across nested regions between their pairs. The pseudostems of
+//! `ff_energy` are close to bands: they also run across nested regions
+//! (through the links of their hinges), but they pass strand breaks and
+//! wraps, so they do not depend on the order of strands. The energy
+//! evaluation does not use this module; `ff-eval -v` prints the density.
 
 use crate::MultiStruct;
 use crate::MultiPairTable;

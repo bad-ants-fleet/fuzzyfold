@@ -10,7 +10,8 @@ use crate::Base;
 use crate::EnergyModel;
 use crate::EnergyError;
 use crate::parameters::*;
-use crate::decomposition::PkLoops;
+use crate::decomposition::Pseudoknots;
+use crate::decomposition::Pseudostem;
 use crate::decomposition::Pseudoloop;
 use crate::decomposition::Gap;
 use crate::decomposition::Loop;
@@ -49,8 +50,9 @@ pub struct Fuzzyfold {
     vrna: ViennaRNA,
     /// The pseudoknot parameters.
     pk_params: PKParams,
-    /// Whether pseudoknots of two stems are evaluated with coaxial stacks.
-    h_type_model: bool,
+    /// Whether pseudoknots of at most two pseudostems are evaluated with
+    /// coaxial stacks.
+    coaxial_stacks: bool,
     /// Whether the configurations of a pseudoknot are summed as an ensemble
     /// (else the lowest counts, the default).
     assignment_sum: bool,
@@ -65,15 +67,15 @@ impl Default for Fuzzyfold {
 impl Fuzzyfold {
     /// A model from fitted parameters, at 37 C only.
     pub fn from_andronescu_params(params: &'static AndronescuParams) -> Self {
-        Self { vrna: ViennaRNA::from_andronescu_params(params), pk_params: PKParams::default(), h_type_model: true,
-            assignment_sum: false }
+        Self { vrna: ViennaRNA::from_andronescu_params(params), pk_params: PKParams::default(),
+            coaxial_stacks: true, assignment_sum: false }
     }
 
     /// A model from thermodynamic parameters, rescaled to a temperature in
     /// Celsius. The pseudoknot parameters are not rescaled.
     pub fn from_thermo_params(params: &'static RNAThermoParams, celsius: f64) -> Self {
-        Self { vrna: ViennaRNA::from_thermo_params(params, celsius), pk_params: PKParams::default(), h_type_model: true,
-            assignment_sum: false }
+        Self { vrna: ViennaRNA::from_thermo_params(params, celsius), pk_params: PKParams::default(),
+            coaxial_stacks: true, assignment_sum: false }
     }
 
     /// Replace the pseudoknot parameters (see [`PKParams`] for how they are
@@ -92,17 +94,17 @@ impl Fuzzyfold {
         self
     }
 
-    /// Whether pseudoknots of two stems (H-types, kissing hairpins) are
-    /// evaluated with coaxial stacks (see [`PKParams`]); every model starts
-    /// with it. Without it, all pseudoknots follow the general model, which
-    /// has no stacks.
+    /// Whether pseudoknots of at most two pseudostems (H-types, kissing
+    /// hairpins) are evaluated with coaxial stacks (see [`PKParams`]); every
+    /// model starts with it. Without it, all pseudoknots follow the general
+    /// model, which has no stacks.
     ///
     /// ```rust
     /// use ff_energy::Fuzzyfold;
-    /// let model = Fuzzyfold::default().with_h_type_model(false);
+    /// let model = Fuzzyfold::default().with_coaxial_stacks(false);
     /// ```
-    pub fn with_h_type_model(mut self, on: bool) -> Self {
-        self.h_type_model = on;
+    pub fn with_coaxial_stacks(mut self, on: bool) -> Self {
+        self.coaxial_stacks = on;
         self
     }
 
@@ -125,7 +127,7 @@ impl Fuzzyfold {
     /// Per loop, the helix ends (see `helix_end_energy`).
     /// The duplex initiation is a term of the complexes (see
     /// `EnergyModel::energy_of_complex_initiations`). Its parts to `note`.
-    fn pk_loops_energy<N: FnMut(fmt::Arguments, i32) + ?Sized>(&self, sequence: &[Base], unit: &PkLoops,
+    fn pseudoknots_energy<N: FnMut(fmt::Arguments, i32) + ?Sized>(&self, sequence: &[Base], unit: &Pseudoknots,
         note: &mut N,
     ) -> Result<i32, EnergyError> {
         let (p, vrna) = (&self.pk_params, &self.vrna);
@@ -144,18 +146,17 @@ impl Fuzzyfold {
             .map(|((l, segments), strained)| (0..l.traced.pairs().len())
                 .map(|t| self.helix_end_energy(sequence, l, segments, strained, t, &mut |_, _| ())).collect())
             .collect::<Result<Vec<Vec<i32>>, _>>()?;
-        for (k, pk) in unit.pseudoknots.iter().enumerate() {
-            // The bases of each strained arc. A pkstem closed into a ring has
-            // no pseudoloop: its hinges are its arcs (their sides without
-            // strand ends).
-
+        for k in 0..unit.count() {
+            let pseudostems: Vec<&Pseudostem> = unit.pseudostems_of(k).collect();
+            // The bases of each strained arc.
             let loops: Vec<usize> = unit.loops_of(k).collect();
-            let bases: Vec<usize> = if loops.is_empty() {
-                // A ring: its hinges are its arcs, each with both sides.
-                if pk.pkstems.iter().any(|s| s.hinges.is_empty()) {
+            let arcs: Vec<usize> = if loops.is_empty() {
+                // A ring: its hinges are its arcs, each with both sides
+                // (without the side through the strand ends).
+                if pseudostems.iter().any(|s| s.hinges.is_empty()) {
                     return Err(EnergyError::RigidRing);
                 }
-                pk.pkstems.iter().flat_map(|s| &s.hinges)
+                pseudostems.iter().flat_map(|s| &s.hinges)
                     .map(|sides| sides.iter().flatten().map(|&(u, b)| bases(u, b)).sum()).collect()
             } else {
                 let segments = &segments;
@@ -165,11 +166,11 @@ impl Fuzzyfold {
                         .map(move |(from, to)| stretch_bases(&segments[v], n, from, to))
                 }).collect()
             };
-            add(format_args!("Pseudoknot {k}, {} pkstems: strained arcs x {}, bases {bases:?}", pk.pkstems.len(),
-                bases.len()), bases.iter().map(|&u| p.arc(u)).sum());
-            for s in &pk.pkstems {
+            add(format_args!("Pseudoknot {k}, {} pseudostems: strained arcs x {}, bases {arcs:?}", pseudostems.len(),
+                arcs.len()), arcs.iter().map(|&u| p.arc(u)).sum());
+            for s in &pseudostems {
                 for &n in s.pieces.iter().filter(|&&n| n > RIGID_MAX_PAIRS) {
-                    add(format_args!("Pseudoknot {k}: pkstem {:?}, rigid piece of {n} pairs", s.ends[0]),
+                    add(format_args!("Pseudoknot {k}: pseudostem {:?}, rigid piece of {n} pairs", s.ends[0]),
                         p.stem_too_long);
                 }
             }
@@ -263,8 +264,8 @@ impl EnergyModel for Fuzzyfold {
         self.loop_energy(sequence, l, &mut |_, _| ())
     }
 
-    fn energy_of_pk_loops(&self, sequence: &[Base], p: &PkLoops) -> Result<i32, EnergyError> {
-        self.pk_loops_energy(sequence, p, &mut |_, _| ())
+    fn energy_of_pseudoknots(&self, sequence: &[Base], p: &Pseudoknots) -> Result<i32, EnergyError> {
+        self.pseudoknots_energy(sequence, p, &mut |_, _| ())
     }
 
     fn energy_of_complex_initiations<T: LoopDecomposition>(&self, structure: &T) -> i32 {
@@ -277,8 +278,8 @@ impl EnergyTerms for Fuzzyfold {
         self.loop_energy(sequence, l, note)
     }
 
-    fn terms_of_pk_loops(&self, sequence: &[Base], p: &PkLoops, note: &mut Note) -> Result<i32, EnergyError> {
-        self.pk_loops_energy(sequence, p, note)
+    fn terms_of_pseudoknots(&self, sequence: &[Base], p: &Pseudoknots, note: &mut Note) -> Result<i32, EnergyError> {
+        self.pseudoknots_energy(sequence, p, note)
     }
 }
 
@@ -330,9 +331,9 @@ mod tests {
     }
 
     /// The loops of pseudoknots of a structure.
-    fn pk_loops_of(db: &str) -> PkLoops {
+    fn unit_of(db: &str) -> Pseudoknots {
         MultiPairTable::try_from(db).unwrap().units().into_iter()
-            .find_map(|r| match r { EvalUnit::PkLoops(r) => Some(r), _ => None }).unwrap()
+            .find_map(|r| match r { EvalUnit::Pseudoknots(r) => Some(r), _ => None }).unwrap()
     }
 
     /// Parameters with a different value for every term.
@@ -361,11 +362,10 @@ mod tests {
         // closing pair a child; initiated as in the exterior. A cycle of two
         // stems in a closed pseudoloop: four strained arcs.
         let seq = NucleotideVec::try_from_rna("GAGCGAUUUCUGACCGCUUUUUUGUCAGAAC").unwrap();
-        let pk_loop = pk_loops_of("(.[[[....(((((]]]......)))))..)");
-        let [pk] = &pk_loop.pseudoknots[..] else { panic!() };
-        assert_eq!((pk.pkstems.len(), pk.cycles), (2, 2));
+        let unit = unit_of("(.[[[....(((((]]]......)))))..)");
+        assert_eq!((unit.count(), unit.pseudostems.len()), (1, 2));
         // In a closed pseudoloop, every segment is strained.
-        assert!(pk_loop.pseudoloops.iter().all(|l| l.strained().iter().all(|&s| s)));
+        assert!(unit.pseudoloops.iter().all(|l| l.strained().iter().all(|&s| s)));
         let model = Fuzzyfold::default().with_pseudoknot_params(PK);
         let terms = crate::energy_terms(&model, &seq, &MultiPairTable::try_from("(.[[[....(((((]]]......)))))..)")
             .unwrap()).unwrap();
@@ -374,7 +374,7 @@ mod tests {
         // two per stem, and the closing pair; no dangles.
         let ends = [(2, 16), (23, 13), (14, 4), (9, 27), (30, 0)]
             .iter().map(|&e| terminal(&model, &seq, e)).sum::<i32>();
-        assert_eq!(model.energy_of_pk_loops(&seq, &pk_loop).unwrap(), 4 * PK.arc + ends + two.1);
+        assert_eq!(model.energy_of_pseudoknots(&seq, &unit).unwrap(), 4 * PK.arc + ends + two.1);
     }
 
     /// The ensemble energy of configurations (in dcal/mol) at 37 C.
@@ -390,7 +390,7 @@ mod tests {
         // (none), L3 (3 bases) and the outside (free). The outer ends dangle
         // into the tails; nothing dangles into strained linkers.
         let seq = NucleotideVec::try_from_rna("AGGGACCCCCCCAAAGGGGA").unwrap();
-        let pk_loop = pk_loops_of(".(((.[[[[)))...]]]].");
+        let unit = unit_of(".(((.[[[[)))...]]]].");
         let model = Fuzzyfold::default().with_pseudoknot_params(PK).with_assignment_sum(true);
         let s1_outer = helix_end(&model, &seq, (1, 11), Some(0), None, false);
         let s2_outer = helix_end(&model, &seq, (5, 18), None, Some(19), false);
@@ -405,27 +405,26 @@ mod tests {
         // Across L1, S1 stacks on S2: L2 (none) would cross the minor groove
         // of S2 (at least 3); the configuration cannot form.
         let expected = 3 * PK.arc + ends + ensemble(&[short as f64, l2 as f64]);
-        assert_eq!(model.energy_of_pk_loops(&seq, &pk_loop).unwrap(), expected);
+        assert_eq!(model.energy_of_pseudoknots(&seq, &unit).unwrap(), expected);
         // The lowest configuration only.
         let model = model.with_assignment_sum(false);
-        assert_eq!(model.energy_of_pk_loops(&seq, &pk_loop).unwrap(), 3 * PK.arc + ends + short.min(l2));
+        assert_eq!(model.energy_of_pseudoknots(&seq, &unit).unwrap(), 3 * PK.arc + ends + short.min(l2));
 
         // A pseudoknot in a strained segment of another one is one
         // pseudoknot with it: ((([[[)))..<<<{{{>>>}}}..]]] has four stems and
         // one pseudoloop. (Counting crossing components instead depends on
         // the drawing, see pseudoknot_outside_is_a_segment.)
         let seq = NucleotideVec::try_from_rna("GGGCCCCCCAAGGGCCCCCCGGGAAGGG").unwrap();
-        let pk_loop = &pk_loops_of("((([[[)))..<<<{{{>>>}}}..]]]");
-        let [pk] = &pk_loop.pseudoknots[..] else { panic!() };
-        assert_eq!((pk.pkstems.len(), pk.cycles), (4, 4));
-        // More than two pkstems, no stacks (for now): no dangles into
+        let unit = &unit_of("((([[[)))..<<<{{{>>>}}}..]]]");
+        assert_eq!((unit.count(), unit.pseudostems.len()), (1, 4));
+        // More than two pseudostems, no stacks (for now): no dangles into
         // strained segments, seven strained arcs. The inner H-type has no
         // bases in its linkers: its stems (3 pairs, at least 2) and the stem
         // of [[[ ]]] that holds it are spanned by no base.
         let model = Fuzzyfold::default().with_pseudoknot_params(PK);
         let ends = [(0, 8), (11, 19), (14, 22), (25, 5), (20, 16), (17, 13), (6, 2), (3, 27)]
             .iter().map(|&e| terminal(&model, &seq, e)).sum::<i32>();
-        assert_eq!(model.energy_of_pk_loops(&seq, pk_loop).unwrap(), 7 * PK.arc + ends + 3 * PK.span_too_short);
+        assert_eq!(model.energy_of_pseudoknots(&seq, unit).unwrap(), 7 * PK.arc + ends + 3 * PK.span_too_short);
     }
 
     /// The energy terms of a structure of G-C pairs and A, as (term, energy).
@@ -437,10 +436,10 @@ mod tests {
 
     #[test]
     fn strained_arcs() {
-        // Two per pkstem, one free per open pseudoloop: 3 in an H-type, 4 in
-        // kissing hairpins (closed pseudoloop), also if a pair encloses them
-        // (the enclosing loop is a link), 2 in kissing hairpins of two
-        // strands (one pkstem, the hairpin stems are branches).
+        // Two per pseudostem, one free per open pseudoloop: 3 in an H-type, 4
+        // in kissing hairpins (closed pseudoloop), also if a pair encloses them
+        // (the enclosing loop is a link), 2 in kissing hairpins of two strands
+        // (one pseudostem, the hairpin stems are branches).
         let arcs = |db: &str| terms(&Fuzzyfold::default(), db).unwrap().iter()
             .find_map(|t| t.0.split("strained arcs x ").nth(1).map(|n| n.split(',').next().unwrap().parse::<usize>().unwrap()))
             .unwrap();
@@ -448,7 +447,7 @@ mod tests {
         assert_eq!(arcs("((((..[[[[..))))((((..]]]]..))))"), 4);
         assert_eq!(arcs("(.((((..[[[[..))))((((..]]]]..)))).)"), 4);
         assert_eq!(arcs("((((..[[[[..))))+((((..]]]]..))))"), 2);
-        // Two crossing stems of two strands, cut in the junction: a pkstem
+        // Two crossing stems of two strands, cut in the junction: a pseudostem
         // closed into a ring through two open loops (hinges), two arcs.
         assert_eq!(arcs("..(((..[[[+)))..]]].."), 2);
     }
@@ -482,7 +481,7 @@ mod tests {
     #[test]
     fn rigid_pieces_too_long() {
         // Kissing hairpins with a kiss of 14 pairs: one rigid piece, two
-        // pairs too long. The hairpin stems are one pkstem through the
+        // pairs too long. The hairpin stems are one pseudostem through the
         // exterior loop (a hinge): pieces of 4 pairs.
         let model = Fuzzyfold::default().with_pseudoknot_params(PK);
         let kiss = format!("((((..{}..))))((((..{}..))))", "[".repeat(14), "]".repeat(14));
@@ -501,24 +500,24 @@ mod tests {
         // spanned across its minor groove by the shortest route around it.
         // S1 (3 pairs, at least 2): L2 and L3 (2 bases each), 4. S2 (5
         // pairs, at least 4): L1 and L2, 4.
-        let model = Fuzzyfold::default().with_pseudoknot_params(PK).with_h_type_model(false);
+        let model = Fuzzyfold::default().with_pseudoknot_params(PK).with_coaxial_stacks(false);
         let spans = |db: &str| terms(&model, db).unwrap().into_iter().filter(|t| t.0.contains(", route "))
             .map(|(t, e)| (t.split(": ").nth(1).unwrap().to_string(), e)).collect::<Vec<_>>();
         assert_eq!(spans("..(((..[[[[[..)))..]]]]].."), [
-            ("pkstem (2, 16), 3 pairs, shortest 2, route 4".to_string(), 0),
-            ("pkstem (11, 19), 5 pairs, shortest 4, route 4".to_string(), 0)]);
+            ("pseudostem (2, 16), 3 pairs, shortest 2, route 4".to_string(), 0),
+            ("pseudostem (11, 19), 5 pairs, shortest 4, route 4".to_string(), 0)]);
         // S1 of 12 pairs (at least 9): L2 and L3 (1 base), too short.
         let short = spans("..((((((((((((.[[[.))))))))))))]]]..");
         assert_eq!(short.iter().map(|t| t.1).collect::<Vec<_>>(), [PK.span_too_short, 0], "{short:?}");
-        // A pkstem with a hinge: each piece is spanned on its own. In the
+        // A pseudostem with a hinge: each piece is spanned on its own. In the
         // kissing hairpins of one strand, the hairpin stems (pieces of 5
         // pairs, at least 4) are spanned through the hinge between them (9
         // bases); the kiss (6 pairs, at least 4) by 2 + 1 bases on either
         // hairpin: too short.
         let kiss = spans("(((((..[[[[[[.))))).........(((((..]]]]]].)))))");
-        assert_eq!(kiss, [("pkstem (12, 35), 6 pairs, shortest 4, route 3".to_string(), PK.span_too_short),
-            ("pkstem (4, 14), piece of 5 pairs, shortest 4, route 15".to_string(), 0),
-            ("pkstem (4, 14), piece of 5 pairs, shortest 4, route 15".to_string(), 0)]);
+        assert_eq!(kiss, [("pseudostem (12, 35), 6 pairs, shortest 4, route 3".to_string(), PK.span_too_short),
+            ("pseudostem (4, 14), piece of 5 pairs, shortest 4, route 15".to_string(), 0),
+            ("pseudostem (4, 14), piece of 5 pairs, shortest 4, route 15".to_string(), 0)]);
     }
 
     #[test]
@@ -527,7 +526,7 @@ mod tests {
         // pairs) and S2 (4 pairs), joined by the hinges L1 and L3. Each is
         // spanned across its minor groove by the other and the hinges.
         let model = Fuzzyfold::default().with_pseudoknot_params(PK);
-        let ring = |db: &str| terms(&model, db).unwrap().into_iter().filter(|t| t.0.contains(": pkstem"))
+        let ring = |db: &str| terms(&model, db).unwrap().into_iter().filter(|t| t.0.contains(": pseudostem"))
             .map(|t| (t.0.split(", piece of ").nth(1).unwrap().to_string(), t.1)).collect::<Vec<_>>();
         // Without bases in L1 and L3: S2 (at least 3) is spanned by S1 (3
         // pairs reach 2).
@@ -578,7 +577,7 @@ mod tests {
 
     #[test]
     fn kissing_hairpins() {
-        // One strand: the hairpin stems are one pkstem through the exterior
+        // One strand: the hairpin stems are one pseudostem through the exterior
         // loop (a hinge), the kiss of 6 pairs the other. Linkers of 1 base
         // (a0, a2) leave the kiss: across both, both stems stack on it, and
         // the linkers of 2 cross its major groove (at least 1). The hinge
@@ -601,7 +600,7 @@ mod tests {
         assert!(hinges.contains("(19, 42) mismatch before, (14, 47) mismatch before"), "{hinges}");
         assert_eq!(note("((......(((..[[[[[[.)))......))..(((((..]]]]]].)))))"), None);
 
-        // Two strands: the kiss is the only pkstem, the hairpin stems are
+        // Two strands: the kiss is the only pseudostem, the hairpin stems are
         // branches; each can stack on it across the linker of one base, and
         // the other linker of its arc spans the major groove.
         let t = terms(&model, "(((((..[[[[[[.)))))+(((((..]]]]]].)))))").unwrap();
@@ -621,7 +620,7 @@ mod tests {
         // 1 + 0: too short in every configuration.
         let t = pk("((((.[[[))))...]]]");
         let short = |t: &(String, i32)| t.1 == PK.span_too_short
-            && t.0.ends_with("pkstem (7, 15), 3 pairs, shortest 2, route 1");
+            && t.0.ends_with("pseudostem (7, 15), 3 pairs, shortest 2, route 1");
         assert!(t.iter().any(short), "{t:?}");
         assert!(!t.iter().any(|t| t.0.contains("configurations")), "{t:?}");
         // 1 + 1: closes without stacks.
@@ -633,7 +632,7 @@ mod tests {
         // shortest route around it.
         let t = pk("((((((.......[[[)))))).((((.]]])))).");
         let short = |t: &(String, i32)| t.1 == PK.span_too_short
-            && t.0.ends_with("pkstem (15, 28), 3 pairs, shortest 2, route 1");
+            && t.0.ends_with("pseudostem (15, 28), 3 pairs, shortest 2, route 1");
         assert!(t.iter().any(short), "{t:?}");
         assert!(!t.iter().any(|t| t.0.contains("configurations")), "{t:?}");
         // A hinge (an interior loop of 3 x 5) in S1: each piece is spanned on
@@ -653,7 +652,8 @@ mod tests {
             "............(.(((((((((...[[[[[[[))))))))).)((((((((.........))).)))))...]].]]]]]."] {
             let mpt = MultiPairTable::try_from(db).unwrap();
             let terms = crate::energy_terms(&Fuzzyfold::default(), &seq, &mpt).unwrap();
-            assert!(terms.iter().any(|t| t.0.ends_with("pkstem (12, 43), 11 pairs, shortest 9, route 6")), "{terms:?}");
+            let check = "pseudostem (12, 43), 11 pairs, shortest 9, route 6";
+            assert!(terms.iter().any(|t| t.0.ends_with(check)), "{terms:?}");
         }
     }
 
@@ -663,7 +663,7 @@ mod tests {
         // its shorter side (no base) cannot span the helix (at least 4).
         let model = Fuzzyfold::default().with_pseudoknot_params(PK);
         let t = terms(&model, "((((((...^))))))^").unwrap();
-        let ring = t.iter().find(|t| t.0.contains(": pkstem")).unwrap();
+        let ring = t.iter().find(|t| t.0.contains(": pseudostem")).unwrap();
         assert!(ring.0.ends_with("6 pairs, hinge 0 (min 4)"), "{ring:?}");
         assert_eq!(ring.1, PK.span_too_short);
         // The hinge is the arc of the ring: its three bases.
@@ -671,7 +671,7 @@ mod tests {
         // Two pieces of 3 pairs joined by interior loops of 3 x 3: each is
         // spanned by the other (reach 2) and the hinges (3 each).
         let t = terms(&model, "...(((...(((^)))...)))...^").unwrap();
-        let rings: Vec<_> = t.iter().filter(|t| t.0.contains(": pkstem")).collect();
+        let rings: Vec<_> = t.iter().filter(|t| t.0.contains(": pseudostem")).collect();
         assert!(rings.len() == 2 && rings.iter().all(|t| t.0.ends_with("shortest 2, route 8") && t.1 == 0), "{t:?}");
     }
 
@@ -749,13 +749,13 @@ mod tests {
         // Without the stacks, an H-type is as any pseudoknot: no dangles into
         // strained segments; its spans are not too short.
         let (seq, db) = ("AACGCAAAAGCGGCGAAAACGCAAA", "..(((....[[[)))....]]]...");
-        let general = Fuzzyfold::default().with_h_type_model(false);
+        let general = Fuzzyfold::default().with_coaxial_stacks(false);
         assert!(is_stacked(&Fuzzyfold::default(), seq, db) && !is_stacked(&general, seq, db));
         let seq = NucleotideVec::try_from_rna(seq).unwrap();
-        let pk = pk_loops_of(db);
+        let pk = unit_of(db);
         let ends = helix_end(&general, &seq, (2, 14), Some(1), None, false) + terminal(&general, &seq, (19, 11))
             + terminal(&general, &seq, (12, 4)) + helix_end(&general, &seq, (9, 21), None, Some(22), false);
-        assert_eq!(general.energy_of_pk_loops(&seq, &pk).unwrap(), 3 * PKParams::default().arc + ends);
+        assert_eq!(general.energy_of_pseudoknots(&seq, &pk).unwrap(), 3 * PKParams::default().arc + ends);
     }
 
     #[test]
@@ -769,10 +769,10 @@ mod tests {
         let terms = crate::energy_terms(&model, &NucleotideVec::try_from_rna(seq).unwrap(),
             &MultiPairTable::try_from(db).unwrap()).unwrap();
         let count = |term: &str| terms.iter().filter(|t| t.0.contains(term)).count();
-        assert_eq!((count("pkstems: strained arcs x 3"), count(": configurations")), (2, 2));
+        assert_eq!((count("pseudostems: strained arcs x 3"), count(": configurations")), (2, 2));
         // The same as the two H-types on strands of their own, cut in the
         // linker (with or without the stacks).
-        for model in [model, Fuzzyfold::default().with_h_type_model(false)] {
+        for model in [model, Fuzzyfold::default().with_coaxial_stacks(false)] {
             let e = |s: &str, d: &str| energy(&model, s, d).unwrap();
             assert_eq!(e(seq, db), e(&seq[..25], &db[..25]) + e(&seq[25..], &db[25..]));
         }

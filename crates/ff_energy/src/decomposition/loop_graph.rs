@@ -2,7 +2,7 @@
 //! between the loops on its two sides. All loops are traced, also those that
 //! meet their pairs out of order. Without pseudoknots the graph is a forest;
 //! the pairs on its cycles form its blocks (biconnected components), which
-//! make up the pseudoknots (see `loop_decomposition.rs`).
+//! make up the pseudoknots (see `pseudoknots.rs`).
 //!
 //! The loops are the closed loops of the double-line diagram of a structure
 //! and its open loops, and the loop graph is the dual graph of that diagram
@@ -24,27 +24,25 @@ use crate::decomposition::Gap;
 use crate::decomposition::Loop;
 use crate::decomposition::Pairs;
 
-const NONE: usize = usize::MAX;
-
 /// The loop graph of a structure.
 #[derive(Debug)]
-pub struct LoopGraph {
+pub(crate) struct LoopGraph {
     /// The loops.
-    pub loops: Vec<Loop>,
+    pub(crate) loops: Vec<Loop>,
     /// The pairs (i, j), i < j, in the order of i.
-    pub pairs: Vec<(usize, usize)>,
+    pub(crate) pairs: Vec<(usize, usize)>,
     /// Per pair, its two half-edges: the loop on each side (the one that
     /// arrives at i, then the one that arrives at j) and the index of the
     /// pair in that loop. A loop that passes a pair on both sides holds it
     /// twice.
-    pub half_edges: Vec<[(usize, usize); 2]>,
+    pub(crate) half_edges: Vec<[(usize, usize); 2]>,
     /// Per loop, per pair in loop order: its index in `pairs`.
-    pub pair_at: Vec<Vec<usize>>,
+    pub(crate) pair_at: Vec<Vec<usize>>,
     /// Per pair, its block if it lies on a cycle; None for a bridge (a pair
     /// that no cycle passes, such as every pair of a nested structure).
-    pub block: Vec<Option<usize>>,
+    pub(crate) block: Vec<Option<usize>>,
     /// The number of blocks.
-    pub blocks: usize,
+    pub(crate) blocks: usize,
 }
 
 /// All loops of a structure: the open loops first, each walked from the 5'
@@ -53,47 +51,47 @@ pub struct LoopGraph {
 impl From<&MultiPairTable> for LoopGraph {
     fn from(mpt: &MultiPairTable) -> Self {
         let n = mpt.len();
-        let mut arrive = vec![NONE; n];
+        // The paired bases and the wraps that a walk has reached.
+        let mut reached = vec![false; n];
         let mut loops = Vec::new();
         let mut circles = Vec::new();
         // The first base of the current strand.
         let mut first = 0;
         for k in 0..n {
             match mpt.get(k) {
-                MultiStruct::StrandBreak => loops.push(walk(mpt, first, loops.len(), &mut arrive)),
+                MultiStruct::StrandBreak => loops.push(walk(mpt, first, &mut reached)),
                 MultiStruct::StrandWrap => circles.push((first, k)),
                 _ => continue,
             }
             first = k + 1;
         }
         if first < n {
-            loops.push(walk(mpt, first, loops.len(), &mut arrive));
+            loops.push(walk(mpt, first, &mut reached));
         }
         for (first, w) in circles {
-            if arrive[w] == NONE {
-                arrive[w] = loops.len();
-                loops.push(walk(mpt, first, loops.len(), &mut arrive));
+            if !reached[w] {
+                reached[w] = true;
+                loops.push(walk(mpt, first, &mut reached));
             }
         }
         for a in 0..n {
-            if matches!(mpt.get(a), MultiStruct::Paired(_)) && arrive[a] == NONE {
-                loops.push(walk(mpt, a, loops.len(), &mut arrive));
+            if matches!(mpt.get(a), MultiStruct::Paired(_)) && !reached[a] {
+                loops.push(walk(mpt, a, &mut reached));
             }
         }
-        let mut pairs = Vec::new();
-        let mut index = vec![NONE; n];
-        for (i, s) in mpt.iter().enumerate() {
-            if let MultiStruct::Paired(j) = s && i < j {
-                index[i] = pairs.len();
-                pairs.push((i, j));
-            }
-        }
-        // A loop holds each pair as (the base it arrives at, its partner).
-        let mut half_edges = vec![[(NONE, NONE); 2]; pairs.len()];
+        let pairs: Vec<(usize, usize)> = mpt.iter().enumerate()
+            .filter_map(|(i, s)| match s {
+                MultiStruct::Paired(j) if i < j => Some((i, j)),
+                _ => None,
+            })
+            .collect();
+        // A loop holds each pair as (the base it arrives at, its partner);
+        // every pair lies in two loops, so both half-edges are set.
+        let mut half_edges = vec![[(0, 0); 2]; pairs.len()];
         let mut pair_at = Vec::with_capacity(loops.len());
         for (v, l) in loops.iter().enumerate() {
             pair_at.push(l.pairs().iter().enumerate().map(|(t, &(c, q))| {
-                let e = index[c.min(q)];
+                let e = pairs.binary_search(&(c.min(q), c.max(q))).unwrap();
                 half_edges[e][usize::from(c > q)] = (v, t);
                 e
             }).collect());
@@ -104,13 +102,21 @@ impl From<&MultiPairTable> for LoopGraph {
     }
 }
 
+impl LoopGraph {
+    /// The block of the pair at index t of loop v, None for a bridge.
+    pub(crate) fn block_at(&self, v: usize, t: usize) -> Option<usize> {
+        self.block[self.pair_at[v][t]]
+    }
+}
+
 /// Walk along the backbone from `start`: at a paired base, continue after
 /// its partner; at a strand wrap, continue at the first base of the circle.
-/// Marks the paired bases it arrives at and the wraps it passes with `id`.
-/// The walk ends at a strand end (an open loop) or where it began: at a
-/// marked paired base (a closed loop) or at a marked wrap (the loop through
-/// the wrap, marked before the walk starts at the first base of the circle).
-fn walk(mpt: &MultiPairTable, start: usize, id: usize, arrive: &mut [usize]) -> Loop {
+/// Marks the paired bases it arrives at and the wraps it passes as
+/// `reached`. The walk ends at a strand end (an open loop) or where it
+/// began: at a reached paired base (a closed loop) or at a reached wrap (the
+/// loop through the wrap, marked before the walk starts at the first base of
+/// the circle).
+fn walk(mpt: &MultiPairTable, start: usize, reached: &mut [bool]) -> Loop {
     let n = mpt.len();
     let mut pairs = Pairs::None;
     let mut c = start;
@@ -120,13 +126,13 @@ fn walk(mpt: &MultiPairTable, start: usize, id: usize, arrive: &mut [usize]) -> 
             None | Some(MultiStruct::StrandBreak) =>
                 return Loop::new(pairs, Gap::Open { five: start, three: c - 1 }),
             Some(MultiStruct::Unpaired) => c += 1,
-            Some(MultiStruct::StrandWrap) if arrive[c] != NONE =>
+            Some(MultiStruct::StrandWrap) if reached[c] =>
                 return Loop::new(pairs, Gap::Wrap { last: c - 1, first: start }),
             Some(MultiStruct::StrandWrap) => {
-                arrive[c] = id;
+                reached[c] = true;
                 c = mpt.strand_start(c);
             }
-            Some(MultiStruct::Paired(_)) if arrive[c] != NONE => {
+            Some(MultiStruct::Paired(_)) if reached[c] => {
                 // Back at the start: the closing pair, the one seen from its
                 // largest index, goes last (as in `loops_closed_by`).
                 let last = pairs.as_slice().iter().enumerate().max_by_key(|(_, p)| p.0).unwrap().0;
@@ -134,7 +140,7 @@ fn walk(mpt: &MultiPairTable, start: usize, id: usize, arrive: &mut [usize]) -> 
                 return Loop::new(pairs, Gap::None);
             }
             Some(MultiStruct::Paired(q)) => {
-                arrive[c] = id;
+                reached[c] = true;
                 pairs.push((c, q));
                 c = q + 1;
             }
@@ -152,34 +158,35 @@ fn blocks(n: usize, edges: &[(usize, usize)]) -> (Vec<Option<usize>>, usize) {
         adjacent[u].push((e, v));
         adjacent[v].push((e, u));
     }
-    let mut found = vec![NONE; n];
+    // When each vertex was found.
+    let mut found: Vec<Option<usize>> = vec![None; n];
     let mut low = vec![0; n];
     let mut block = vec![None; edges.len()];
     let mut blocks = 0;
     // The edges of the blocks not yet closed.
     let mut stack = Vec::new();
-    // The search path: each vertex, the edge it was reached by, and the
-    // index of its next adjacent edge.
-    let mut path: Vec<(usize, usize, usize)> = Vec::new();
+    // The search path: each vertex, the edge it was reached by (None for
+    // the start), and the index of its next adjacent edge.
+    let mut path: Vec<(usize, Option<usize>, usize)> = Vec::new();
     let mut time = 0;
     for start in 0..n {
-        if found[start] != NONE {
+        if found[start].is_some() {
             continue;
         }
-        found[start] = time;
+        found[start] = Some(time);
         low[start] = time;
         time += 1;
-        path.push((start, NONE, 0));
+        path.push((start, None, 0));
         while let Some(&(u, by, next)) = path.last() {
             let Some(&(e, v)) = adjacent[u].get(next) else {
                 // Back from u to its parent w.
                 path.pop();
                 if let Some(&(w, _, _)) = path.last() {
                     low[w] = low[w].min(low[u]);
-                    if low[u] >= found[w] {
+                    if found[w].is_some_and(|f| low[u] >= f) {
                         // w separates the block that contains the edge to u,
                         // unless that edge is a bridge.
-                        let at = stack.iter().rposition(|&f| f == by).unwrap();
+                        let at = stack.iter().rposition(|&f| Some(f) == by).unwrap();
                         let edges_of_block = stack.split_off(at);
                         if edges_of_block.len() > 1 {
                             edges_of_block.into_iter().for_each(|f| block[f] = Some(blocks));
@@ -190,24 +197,26 @@ fn blocks(n: usize, edges: &[(usize, usize)]) -> (Vec<Option<usize>>, usize) {
                 continue;
             };
             path.last_mut().unwrap().2 += 1;
-            if e == by {
+            if Some(e) == by {
                 continue;
             }
-            if found[v] == NONE {
+            let Some(found_v) = found[v] else {
                 stack.push(e);
-                found[v] = time;
+                found[v] = Some(time);
                 low[v] = time;
                 time += 1;
-                path.push((v, e, 0));
-            } else if v == u {
+                path.push((v, Some(e), 0));
+                continue;
+            };
+            if v == u {
                 // A self-loop is a block of its own (each one is seen twice).
                 if block[e].is_none() {
                     block[e] = Some(blocks);
                     blocks += 1;
                 }
-            } else if found[v] < found[u] {
+            } else if found[u].is_some_and(|f| found_v < f) {
                 stack.push(e);
-                low[u] = low[u].min(found[v]);
+                low[u] = low[u].min(found_v);
             }
         }
     }

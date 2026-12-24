@@ -27,7 +27,7 @@ def test_pseudoknot_energy_and_terms():
     # The units of evaluation, or their parts: both sum to the energy.
     terms = model.energy_terms(seq, pk)
     assert sum(e for _, e in terms) == pytest.approx(energy)
-    assert any(t.startswith("PK loops") for t, _ in terms)
+    assert any(t.startswith("Pseudoknots") for t, _ in terms)
     parts = model.energy_terms(seq, pk, parts=True)
     assert sum(e for _, e in parts) == pytest.approx(energy)
     assert any(t.startswith("Pseudoknot 0") for t, _ in parts)
@@ -55,19 +55,19 @@ def test_structure_functions():
 
 
 def test_stems():
-    # An H-type: two pkstems.
-    assert [kind for _, kind in ff.stems("[[[....(((((]]]......)))))")] == ["pkstem", "pkstem"]
-    # A kissing complex: the kiss is a pkstem, the hairpin stems are branches.
+    # An H-type: two pseudostems.
+    assert [kind for _, kind in ff.stems("[[[....(((((]]]......)))))")] == ["pseudostem", "pseudostem"]
+    # A kissing complex: the kiss is a pseudostem, the hairpin stems are branches.
     stems = ff.stems("((((((..[[[[..))))))+((((((..]]]]..))))))")
-    assert sorted(kind for _, kind in stems) == ["branch", "branch", "pkstem"]
+    assert sorted(kind for _, kind in stems) == ["branch", "branch", "pseudostem"]
     # Crossing in the drawing only (three strands, no cycle): not listed.
     assert ff.stems("....[[[.((((.+]]]........+.......))))") == []
 
 
-def test_pkstems():
-    # Kissing hairpins: the kiss, and the two hairpin stems as one pkstem
+def test_pseudostems():
+    # Kissing hairpins: the kiss, and the two hairpin stems as one pseudostem
     # through the open loop between them.
-    stems = ff.pkstems("((((((..[[[[..))))))....((((((..]]]]..))))))")
+    stems = ff.pseudostems("((((((..[[[[..))))))....((((((..]]]]..))))))")
     assert sorted((min(ends), pairs) for pairs, ends in stems) == [((5, 14), 12), ((8, 35), 4)]
 
 
@@ -77,7 +77,7 @@ def test_units():
     # An H-type: one pseudoknot; the open loop is its only pseudoloop. The
     # stacks of its stems are regular loops.
     units = ff.units("[[[....(((((]]]......)))))")
-    [loops] = [loops for kind, loops in units if kind == "pk_loops"]
+    [loops] = [loops for kind, loops in units if kind == "pseudoknots"]
     assert [(gap, strained) for _, gap, strained in loops] == [("open", [False, True, True, True, False])]
     assert sum(kind == "loop" for kind, _ in units) == 6
 

@@ -103,7 +103,7 @@ fn strand_order_invariance() {
             .iter().map(|o| complex.drawing(o)).collect();
         tested += 1;
         let pk = drawings.iter().any(|(_, mpt)| mpt.units().iter()
-            .any(|r| matches!(r, EvalUnit::PkLoops(_))));
+            .any(|r| matches!(r, EvalUnit::Pseudoknots(_))));
         with_pk += pk as usize;
 
         let energies: Vec<Result<i32, String>> = drawings.iter().map(|(seq, mpt)| {
@@ -150,8 +150,8 @@ struct Physical {
     /// The flanks of helix ends and the unpaired bases in a pseudoloop.
     pseudoloop: BTreeSet<Flank>,
     unpaired: BTreeSet<Base>,
-    /// The pairs of strained stems, and per pseudoknot its pkstems and
-    /// cycles.
+    /// The pairs of strained stems, and per pseudoknot its pseudostems and
+    /// their pairs.
     strained: BTreeSet<(Base, Base)>,
     pseudoknots: Vec<(usize, usize)>,
 }
@@ -186,8 +186,9 @@ impl Physical {
                     Gap::Open { .. } => phys.exterior.extend(l.pairs().iter().flat_map(|&p| both(p))),
                     Gap::Wrap { .. } => unreachable!("No circles here."),
                 },
-                EvalUnit::PkLoops(r) => {
-                    phys.pseudoknots.extend(r.pseudoknots.iter().map(|pk| (pk.pkstems.len(), pk.cycles)));
+                EvalUnit::Pseudoknots(r) => {
+                    phys.pseudoknots.extend((0..r.count())
+                        .map(|k| (r.pseudostems_of(k).count(), r.pseudostems_of(k).map(|s| s.pairs).sum())));
                     for l in &r.pseudoloops {
                         let strained = l.strained();
                         let pairs = l.traced.pairs();

@@ -32,7 +32,7 @@ training on the HotKnots data sets.
   c RT ln n + 3/2 RT d^2 / (n b^2)): a separate model, retrained and
   compared with Turner 2004. A first; B does not block it.
 - Pseudoknots (A): a general model for all pseudoknots (`arc` per
-  strained arc, shortest paths around rigid pkstems, `stem_too_long` for long
+  strained arc, shortest paths around rigid pseudostems, `stem_too_long` for long
   rigid pieces; terminal penalties, no dangles into strained segments), and models of
   their own for classes that more is known about: the classic H-type,
   whose stems can stack (shortest loops, coaxial stacking across L2, also
@@ -43,7 +43,7 @@ training on the HotKnots data sets.
   - Two stems that the decomposition reports as a ring (two strands
     with breaks in opposite arcs) follow the ring rule: no stack across
     the nick.
-  - Stacks are listed for pseudoknots of at most two pkstems.
+  - Stacks are listed for pseudoknots of at most two pseudostems.
   - H-types with measured energies come out several kcal/mol too stable.
   - The pseudoknot parameters are not rescaled with the temperature.
   Next: a train/test split by family or functional class (PseudoBase);
@@ -51,15 +51,15 @@ training on the HotKnots data sets.
   L3 = 0); fit `arc_log`; `PAIRS_PER_BASE` is an estimate.
 - Pseudoknot terms: `arc`, `stem_too_long` and `RIGID_MAX_PAIRS` are
   provisional, not trained. Open:
-  - Paths of a pkstem whose ends lie in two pseudoloops (through links of
-    other pkstems, or a ring): not yet defined, no shortest length.
-  - Hinges relax a pkstem completely; a hinge that is only a little
+  - Paths of a pseudostem whose ends lie in two pseudoloops (through links of
+    other pseudostems, or a ring): not yet defined, no shortest length.
+  - Hinges relax a pseudostem completely; a hinge that is only a little
     flexible (a bulge of two) or a ring of many pieces (at most half of a
     circle in one helix?) may need more.
   - Coaxial stacks in pseudoknots of three or more stems: only the
     configuration without stacks is evaluated; compact pseudoknots (the
     xrRNA) are bridged by segments of 0 or 1 nt between stacked helices.
-  - False pseudoknots: pseudoknots of three or more pkstems cost less than
+  - False pseudoknots: pseudoknots of three or more pseudostems cost less than
     with `lstrain_extra`; check against nested references with decoys.
 - One trained default per nearest neighbor set (Turner 2004, Andronescu
   2007). Temperature dependence of the pseudoknot terms (today: a warning).

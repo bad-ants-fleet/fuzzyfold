@@ -9,7 +9,7 @@ use crate::EnergyTerms;
 use crate::LoopDecomposition;
 use crate::Note;
 use crate::parameters::*;
-use crate::decomposition::PkLoops;
+use crate::decomposition::Pseudoknots;
 use crate::decomposition::Gap;
 use crate::decomposition::Loop;
 
@@ -564,7 +564,7 @@ impl EnergyModel for ViennaRNA {
         self.loop_energy(sequence, l, &mut |_, _| ())
     }
 
-    fn energy_of_pk_loops(&self, _sequence: &[Base], _p: &PkLoops) -> Result<i32, EnergyError> {
+    fn energy_of_pseudoknots(&self, _sequence: &[Base], _p: &Pseudoknots) -> Result<i32, EnergyError> {
         Err(EnergyError::UnsupportedPseudoknot)
     }
 
@@ -579,7 +579,7 @@ impl EnergyTerms for ViennaRNA {
         self.loop_energy(sequence, l, note)
     }
 
-    fn terms_of_pk_loops(&self, _sequence: &[Base], _p: &PkLoops, _note: &mut Note) -> Result<i32, EnergyError> {
+    fn terms_of_pseudoknots(&self, _sequence: &[Base], _p: &Pseudoknots, _note: &mut Note) -> Result<i32, EnergyError> {
         Err(EnergyError::UnsupportedPseudoknot)
     }
 }

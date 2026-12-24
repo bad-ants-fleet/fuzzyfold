@@ -3,7 +3,7 @@
 //! Without crossing pairs, the loops are found pair by pair, between its two
 //! bases (`loops_closed_by`); with crossing pairs, all loops are traced in
 //! the loop graph (see `loop_graph.rs`), and the loops on its cycles form
-//! pseudoknots (`trace_pk_loops`, see `pseudoknots.rs`).
+//! pseudoknots (`trace_pseudoknots`, see `pseudoknots.rs`).
 
 use std::fmt;
 use std::mem::take;
@@ -23,14 +23,14 @@ use crate::decomposition::pseudoknots::*;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EvalUnit {
     Loop(Loop),
-    PkLoops(PkLoops),
+    Pseudoknots(Pseudoknots),
 }
 
 impl fmt::Display for EvalUnit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Loop(l) => fmt::Display::fmt(l, f),
-            Self::PkLoops(p) => fmt::Display::fmt(p, f),
+            Self::Pseudoknots(p) => fmt::Display::fmt(p, f),
         }
     }
 }
@@ -40,7 +40,7 @@ impl fmt::Display for EvalUnit {
 pub trait LoopDecomposition {
     /// Call `f` on every unit. Without crossing pairs, a loop after the loops
     /// it encloses, the loops of the exterior (open loops and circles) last;
-    /// with crossing pairs, the loops on no cycle and the links of pkstems,
+    /// with crossing pairs, the loops on no cycle and the links of pseudostems,
     /// then the units of pseudoknots.
     fn for_each_unit<F: FnMut(&EvalUnit)>(&self, f: F);
 
@@ -63,7 +63,7 @@ pub trait LoopDecomposition {
 impl LoopDecomposition for MultiPairTable {
     fn for_each_unit<F: FnMut(&EvalUnit)>(&self, mut f: F) {
         if !self.is_nested() {
-            return trace_pk_loops(self, &mut f);
+            return trace_pseudoknots(self, &mut f);
         }
         trace_all_loops(self, |l| f(&EvalUnit::Loop(l)));
     }
@@ -102,7 +102,7 @@ impl LoopDecomposition for MultiPairTable {
 /// `MultiPairTable::is_nested`): those closed by each pair, 5' to 3' by its
 /// 3' end, then those of the exterior.
 fn trace_all_loops<F: FnMut(Loop)>(mpt: &MultiPairTable, mut f: F) {
-    debug_assert!(mpt.is_nested(), "Crossing pairs: see trace_pk_loops.");
+    debug_assert!(mpt.is_nested(), "Crossing pairs: see trace_pseudoknots.");
     for k in 0..mpt.len() {
         if let MultiStruct::Paired(p) = mpt.get(k) && p < k {
             loops_closed_by(mpt, Some((p, k)), &mut f);
@@ -166,7 +166,7 @@ mod tests {
     use super::*;
 
     fn lp(pairs: &[(usize, usize)], gap: Gap) -> EvalUnit {
-        EvalUnit::Loop(Loop::new(Pairs::from(pairs.to_vec()), gap))
+        EvalUnit::Loop(Loop::new(pairs, gap))
     }
 
     #[test]
@@ -270,9 +270,9 @@ mod tests {
         let mut walked = Vec::new();
         trace_all_loops(&mpt, |l| walked.push(format!("{l:?}")));
         let mut nested = Vec::new();
-        trace_pk_loops(&mpt, &mut |r: &EvalUnit| match r {
+        trace_pseudoknots(&mpt, &mut |r: &EvalUnit| match r {
             EvalUnit::Loop(l) => nested.push(format!("{l:?}")),
-            EvalUnit::PkLoops(r) => panic!("{db}: {r}"),
+            EvalUnit::Pseudoknots(r) => panic!("{db}: {r}"),
         });
         walked.sort();
         nested.sort();

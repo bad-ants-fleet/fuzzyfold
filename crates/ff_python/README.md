@@ -63,7 +63,7 @@ seq, pk = "GCGAUUUCUGACCGCUUUUUUGUCAG", "[[[....(((((]]]......)))))"
 model.energy_of_structure(seq, pk)            # -3.20
 for term, energy in model.energy_terms(seq, pk):
     print(term, energy)
-ff.stems(pk)                                  # [(pairs, "pkstem" or "branch"), ...]
+ff.stems(pk)                                  # [(pairs, "pseudostem" or "branch"), ...]
 ```
 
 Pseudoknots use `()[]{}<>` and the letter families `Aa` to `Zz`. They are 
@@ -71,10 +71,10 @@ evaluated with pseudoknot terms on top of the nearest neighbor model, the
 same as `ff-eval`. The pseudoknot model is preliminary and not yet
 published; `PKParams` in the documentation of ff_energy explains it.
 For now, every parameter set uses the same pseudoknot parameters, which are
-not rescaled with temperature. Pseudoknots of at most two stems (H-types,
-kissing hairpins) are evaluated with coaxial stacks, and the arcs that the
-stacked helices need; `ff.Fuzzyfold(h_type_model=False)` evaluates them
-like all other pseudoknots, without stacks.
+not rescaled with temperature. Pseudoknots of at most two pseudostems
+(H-types, kissing hairpins) are evaluated with coaxial stacks, and the arcs
+that the stacked helices need; `ff.Fuzzyfold(coaxial_stacks=False)`
+evaluates them like all other pseudoknots, without stacks.
 The lowest configuration of such a pseudoknot counts;
 `ff.Fuzzyfold(assignment_sum=True)` sums them as an ensemble instead.
 
@@ -85,18 +85,18 @@ The lowest configuration of such a pseudoknot counts;
   loops of a pseudoknot), the content of `ff-eval -vv`. They sum to the
   energy.
 - `stems` returns the stems of the pseudoknots as the evaluation 
-  sees them, each as its pairs and `"pkstem"` (strained: on a cycle of the
+  sees them, each as its pairs and `"pseudostem"` (strained: on a cycle of the
   loop graph) or `"branch"` (a helix in a strained segment of a
   pseudoloop). Helices that cross only in the drawing are not listed. A
-  stem here is a helix: a pkstem that passes a multiloop or an open loop
+  stem here is a helix: a pseudostem that passes a multiloop or an open loop
   is listed as its helices.
 - `units` returns the loop decomposition: per unit of evaluation, `"loop"`
-  or `"pk_loops"`, and its traced loops (pairs in loop order, `"closed"`,
+  or `"pseudoknots"`, and its traced loops (pairs in loop order, `"closed"`,
   `"open"` or `"wrap"`, and for a pseudoloop which segments are strained).
-  The links of pkstems (loops that a cycle of the loop graph only passes:
+  The links of pseudostems (loops that a cycle of the loop graph only passes:
   stacks, bulges, interior loops, and multiloops or open loops with two
   pairs on the cycle) are regular loops. `examples/ff_loop_graph.py` draws the loop graph from it.
-- `pkstems` returns the pkstems of the pseudoknots: number of pairs and
+- `pseudostems` returns the pseudostems of the pseudoknots: number of pairs and
   end pairs.
 
 ## Structures

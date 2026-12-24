@@ -22,7 +22,7 @@ kinetics. One author reviews every line; read this before changing code.
   `ff_structure` (`cargo doc -p ff_structure --open`).
 - Energy: `MultiPairTable` implements `LoopDecomposition`, which yields
   units of evaluation (`EvalUnit`): a `Loop` (a loop traced along the
-  backbone) or a `PkLoops` (the loops of pseudoknots, evaluated together).
+  backbone) or `Pseudoknots` (the loops of pseudoknots, evaluated together).
   An `EnergyModel` evaluates them, energies only (evaluation, kinetics);
   `EnergyTerms` evaluates them with their parts (`ff-eval -vv`, training).
   Both traits share one implementation of the rules per model, with a note
@@ -31,11 +31,12 @@ kinetics. One author reviews every line; read this before changing code.
   loop rules until the models diverge). The loop graph
   (`decomposition/loop_graph.rs`: a vertex per loop, an edge per pair) has
   the pairs on cycles in its blocks (biconnected components). A loop that a
-  cycle only passes (two pairs on it) is a link of a pkstem; the loops
-  where cycles meet or close are pseudoloops, cut into arcs by the pkstem
-  ends. Blocks that share strained arcs form a `Pseudoknot`, and
-  pseudoknots that share loops a `PkLoops` (`decomposition/pseudoknots.rs` for the types,
-  `loop_decomposition.rs` for the decomposition). `Fuzzyfold::pk_loops_energy()`
+  cycle only passes (two pairs on it) is a link of a pseudostem; the loops
+  where cycles meet or close are pseudoloops, cut into arcs by the
+  pseudostem ends. Blocks that share strained arcs form a pseudoknot, and
+  pseudoknots that share a pseudoloop one `Pseudoknots`: its pseudoloops and
+  pseudostems (`decomposition/pseudoknots.rs`, the types and the five steps
+  of the decomposition). `Fuzzyfold::pseudoknots_energy()`
   (`models/fuzzyfold.rs`) evaluates it with `PKParams`
   (`parameters/pk_parameterset.rs`): per pseudoknot its configurations,
   without stacks (the general model) and with coaxial stacks

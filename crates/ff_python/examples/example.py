@@ -77,7 +77,7 @@ for desc, e in emodel.energy_terms(seq, pk1):
     print(f"{desc:<48} {e:6.2f} kcal/mol")
 print(f"energy: {emodel.energy_of_structure(seq, pk1):6.2f} kcal/mol")
 
-# The stems of the pseudoknot, as the evaluation sees them: pkstems
+# The stems of the pseudoknot, as the evaluation sees them: pseudostems
 # (strained) and branches of its pseudoloops.
 for pairs, kind in ff.stems(pk1):
     print(pairs, kind)

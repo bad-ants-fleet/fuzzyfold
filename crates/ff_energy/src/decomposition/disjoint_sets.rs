@@ -1,15 +1,15 @@
 //! Disjoint sets (union-find).
 
 /// Disjoint sets of 0..n (union-find, with path halving).
-pub struct DisjointSets(Vec<usize>);
+pub(crate) struct DisjointSets(Vec<usize>);
 
 impl DisjointSets {
-    pub fn new(n: usize) -> Self {
+    pub(crate) fn new(n: usize) -> Self {
         Self((0..n).collect())
     }
 
     /// The representative of the set of x.
-    pub fn find(&mut self, mut x: usize) -> usize {
+    pub(crate) fn find(&mut self, mut x: usize) -> usize {
         let parent = &mut self.0;
         while parent[x] != x {
             parent[x] = parent[parent[x]];
@@ -19,14 +19,14 @@ impl DisjointSets {
     }
 
     /// Join the sets of a and b.
-    pub fn union(&mut self, a: usize, b: usize) {
+    pub(crate) fn union(&mut self, a: usize, b: usize) {
         let (ra, rb) = (self.find(a), self.find(b));
         self.0[ra] = rb;
     }
 
     /// The set of each element, numbered 0.. in the order of their first
     /// element; and the number of sets.
-    pub fn labels(&mut self) -> (Vec<usize>, usize) {
+    pub(crate) fn labels(&mut self) -> (Vec<usize>, usize) {
         let mut label = vec![usize::MAX; self.0.len()];
         let mut sets = 0;
         for x in 0..label.len() {

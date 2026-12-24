@@ -32,16 +32,16 @@ impl Fuzzyfold {
     #[pyo3(signature = (
         params = "rna_extended",
         celsius = 37.0,
-        h_type_model = true,
+        coaxial_stacks = true,
         assignment_sum = false,
     ))]
-    fn new(params: &str, celsius: f64, h_type_model: bool, assignment_sum: bool) -> PyResult<Self> {
+    fn new(params: &str, celsius: f64, coaxial_stacks: bool, assignment_sum: bool) -> PyResult<Self> {
         let (thermo, is_rna) = thermo_params(params)?;
         if celsius != 37.0 {
             Python::attach(|py| PyErr::warn(py, &py.get_type::<pyo3::exceptions::PyUserWarning>(),
                 c"Pseudoknot parameters are given at 37 C and are not rescaled with temperature.", 1))?;
         }
-        let model = ff_energy::Fuzzyfold::from_thermo_params(thermo, celsius).with_h_type_model(h_type_model)
+        let model = ff_energy::Fuzzyfold::from_thermo_params(thermo, celsius).with_coaxial_stacks(coaxial_stacks)
             .with_assignment_sum(assignment_sum);
         Ok(Self { model, is_rna })
     }
@@ -191,9 +191,10 @@ fn traced(l: &Loop, strained: Vec<bool>) -> TracedLoop {
 }
 
 /// The loop decomposition of a structure, as the energy evaluation sees it:
-/// per unit of evaluation, "loop" (a regular loop, also a link of a pkstem:
-/// a loop that the cycle of a pkstem passes) or "pk_loops" (the pseudoloops of
-/// pseudoknots that share loops), and its traced loops.
+/// per unit of evaluation, "loop" (a regular loop, also a link of a
+/// pseudostem: a loop that the cycle of a pseudostem passes) or
+/// "pseudoknots" (the pseudoloops of pseudoknots that share loops), and its
+/// traced loops.
 /// Every traced loop is in exactly one unit; the loop graph has a vertex per
 /// loop and an edge per pair, between the two loops that visit it. Indices
 /// count strand ends as positions, like the structure string.
@@ -202,37 +203,37 @@ pub fn units(structure: &str) -> PyResult<Vec<(&'static str, Vec<TracedLoop>)>> 
     let mpt = structure_of(structure)?;
     Ok(mpt.units().iter().map(|u| match u {
         EvalUnit::Loop(l) => ("loop", vec![traced(l, Vec::new())]),
-        EvalUnit::PkLoops(p) => ("pk_loops", p.pseudoloops.iter()
+        EvalUnit::Pseudoknots(p) => ("pseudoknots", p.pseudoloops.iter()
             .map(|l| traced(&l.traced, l.strained()))
             .collect()),
     }).collect())
 }
 
-/// A pkstem: its number of pairs and its end pairs (i, j), i < j.
-type Pkstem = (usize, [(usize, usize); 2]);
+/// A pseudostem: its number of pairs and its end pairs (i, j), i < j.
+type Pseudostem = (usize, [(usize, usize); 2]);
 
-/// The pkstems of all pseudoknots of a structure: `(pairs, ends)`. A ring
+/// The pseudostems of all pseudoknots of a structure: `(pairs, ends)`. A ring
 /// (a stem closed through circles) has no ends: its pairs with the lowest
 /// and the highest 5' base. Indices count strand ends as positions, like
 /// the structure string.
 #[pyfunction]
-pub fn pkstems(structure: &str) -> PyResult<Vec<Pkstem>> {
+pub fn pseudostems(structure: &str) -> PyResult<Vec<Pseudostem>> {
     let mpt = structure_of(structure)?;
     Ok(mpt.units().iter().flat_map(|r| match r {
-        EvalUnit::PkLoops(r) => r.pseudoknots.iter().flat_map(|pk| &pk.pkstems).map(|s| (s.pairs, s.ends)).collect(),
+        EvalUnit::Pseudoknots(r) => r.pseudostems.iter().map(|s| (s.pairs, s.ends)).collect(),
         EvalUnit::Loop(_) => Vec::new(),
     }).collect())
 }
 
-/// A stem: its pairs, and "pkstem" or "branch".
+/// A stem: its pairs, and "pseudostem" or "branch".
 type Stem = (Vec<(usize, usize)>, &'static str);
 
 /// The stems of the pseudoknots of a structure, as the energy evaluation
 /// sees them: `(pairs, kind)` per stem, pairs sorted by their 5' index,
 /// stems by their first pair. A stem continues through stacks, bulges and
-/// interior loops (loops of two pairs, also through a wrap): a pkstem that
+/// interior loops (loops of two pairs, also through a wrap): a pseudostem that
 /// passes a multiloop or an open loop is listed as its helices, and a helix
-/// between two such loops is not listed. A "pkstem" is strained: its pairs
+/// between two such loops is not listed. A "pseudostem" is strained: its pairs
 /// lie on a cycle of the loop graph. A "branch" is a
 /// helix that ends in a strained segment of a pseudoloop without lying on a
 /// cycle (a nested helix, or a helix that crosses a pair only in this
@@ -258,13 +259,13 @@ pub fn stems(structure: &str) -> PyResult<Vec<Stem>> {
                 let (a, b) = (root(&mut parent, norm(*p).0), root(&mut parent, norm(*q).0));
                 parent[a] = b;
             },
-            EvalUnit::PkLoops(r) => {
+            EvalUnit::Pseudoknots(r) => {
                 for l in &r.pseudoloops {
                     let strained = l.strained();
                     let k = strained.len();
                     for (t, (&p, pk)) in l.traced.pairs().iter().zip(&l.pseudoknot).enumerate() {
                         if pk.is_some() {
-                            kind[norm(p).0] = Some("pkstem");
+                            kind[norm(p).0] = Some("pseudostem");
                         } else if strained[t] && strained[(t + 1) % k] {
                             kind[norm(p).0] = Some("branch");
                         }

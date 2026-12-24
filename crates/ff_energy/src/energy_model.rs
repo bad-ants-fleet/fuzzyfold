@@ -5,7 +5,7 @@ use std::fmt;
 use ff_structure::DotBracket;
 use ff_structure::DotBracketVec;
 
-use crate::decomposition::PkLoops;
+use crate::decomposition::Pseudoknots;
 use crate::decomposition::EvalUnit;
 use crate::decomposition::LoopDecomposition;
 use crate::decomposition::Loop;
@@ -25,7 +25,7 @@ pub enum EnergyError {
     CircularStrand,
     /// A pseudoknot, in a model without pseudoknot parameters.
     UnsupportedPseudoknot,
-    /// A pkstem closed into a ring without a hinge: two circles wound
+    /// A pseudostem closed into a ring without a hinge: two circles wound
     /// around each other in one stacked helix.
     RigidRing,
     /// Sequence and structure differ in length.
@@ -53,7 +53,7 @@ impl fmt::Display for EnergyError {
                 write!(f, "Pseudoknots are not supported by this energy model")
             }
             EnergyError::RigidRing => {
-                write!(f, "A pkstem closed into a ring needs a hinge")
+                write!(f, "A pseudostem closed into a ring needs a hinge")
             }
             EnergyError::LengthMismatch { sequence, structure } => {
                 write!(f, "Sequence length ({}) and structure length ({}) do not match", sequence, structure)
@@ -94,7 +94,7 @@ pub trait EnergyModel: Send + Sync {
 
     /// The free energy of the loops of pseudoknots, evaluated together.
     /// `EnergyError::UnsupportedPseudoknot` in a model without pseudoknots.
-    fn energy_of_pk_loops(&self, sequence: &[Base], p: &PkLoops) -> Result<i32, EnergyError>;
+    fn energy_of_pseudoknots(&self, sequence: &[Base], p: &Pseudoknots) -> Result<i32, EnergyError>;
 
     /// The duplex initiation of the complexes of a structure: one per strand
     /// that joins a complex. It belongs to no unit: two strands may be
@@ -106,7 +106,7 @@ pub trait EnergyModel: Send + Sync {
     fn energy_of_unit(&self, sequence: &[Base], u: &EvalUnit) -> Result<i32, EnergyError> {
         match u {
             EvalUnit::Loop(l) => self.energy_of_loop(sequence, l),
-            EvalUnit::PkLoops(p) => self.energy_of_pk_loops(sequence, p),
+            EvalUnit::Pseudoknots(p) => self.energy_of_pseudoknots(sequence, p),
         }
     }
 
@@ -134,13 +134,13 @@ pub trait EnergyTerms: EnergyModel {
     fn terms_of_loop(&self, sequence: &[Base], l: &Loop, note: &mut Note) -> Result<i32, EnergyError>;
 
     /// The free energy of the loops of pseudoknots, and its parts.
-    fn terms_of_pk_loops(&self, sequence: &[Base], p: &PkLoops, note: &mut Note) -> Result<i32, EnergyError>;
+    fn terms_of_pseudoknots(&self, sequence: &[Base], p: &Pseudoknots, note: &mut Note) -> Result<i32, EnergyError>;
 
     /// The free energy of a unit of either kind, and its parts.
     fn terms_of_unit(&self, sequence: &[Base], u: &EvalUnit, note: &mut Note) -> Result<i32, EnergyError> {
         match u {
             EvalUnit::Loop(l) => self.terms_of_loop(sequence, l, note),
-            EvalUnit::PkLoops(p) => self.terms_of_pk_loops(sequence, p, note),
+            EvalUnit::Pseudoknots(p) => self.terms_of_pseudoknots(sequence, p, note),
         }
     }
 }
